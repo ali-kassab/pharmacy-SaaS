@@ -1,1 +1,65 @@
 # pharmacy-SaaS
+
+Multi-tenant pharmacy SaaS platform for pharmacies in Egypt: NestJS + TypeScript backend, PostgreSQL + Prisma, REST API only. Arabic (RTL) is the primary locale, English the secondary, EGP the primary currency.
+
+This repository currently contains the backend foundation only (task T-001): project scaffold, configuration, health check, tests and CI. No domain modules, models, migrations or authentication exist yet.
+
+## Requirements
+
+- Node.js 22 or newer
+- npm 10 or newer
+- Docker (for the local PostgreSQL used by the integration tests)
+
+## Setup
+
+```bash
+npm ci
+cp .env.example .env
+docker compose up -d
+npm run prisma:generate
+```
+
+`.env` is git-ignored. Never commit it. `.env.example` documents the required variables and contains no secrets.
+
+## Run
+
+```bash
+npm run build          # compile to dist/
+npm start              # run the compiled API from dist/
+npm run dev            # recompile on change (run `npm start` in a second terminal)
+```
+
+The API listens on `PORT` (default 3000).
+
+## Check
+
+```bash
+curl -i http://localhost:3000/health
+```
+
+`200` with `{"status":"ok", ...}` means the application and the database are both up. `503` with `"status":"error"` means the database is unreachable.
+
+## Test
+
+```bash
+npm run test              # unit tests (no database needed)
+npm run test:integration  # integration tests (requires DATABASE_URL to a running PostgreSQL)
+npm run lint              # ESLint
+npm run typecheck         # TypeScript, strict, no emit
+npm run format:check      # Prettier
+```
+
+Integration tests boot the real application against a real PostgreSQL; point `DATABASE_URL` at the compose database before running them:
+
+```bash
+docker compose up -d
+DATABASE_URL='postgresql://pharmacy@localhost:5432/pharmacy?schema=public' npm run test:integration
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.
+
+## Project rules
+
+The authoritative engineering baseline is the project owner's specification (version 1.0, 19 December 2026). Work proceeds in strict phase gates, one small verifiable task per three-hour cycle, with the progress log in `PROGRESS.md` as the handover record.

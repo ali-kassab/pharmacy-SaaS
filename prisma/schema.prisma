@@ -1,0 +1,16 @@
+// Prisma schema for the Pharmacy SaaS backend.
+//
+// Task T-001 deliberately adds NO models and NO migrations: domain entities are
+// introduced by the data-model task, after the owner approves the entity
+// classification required by section 9 of the specification.
+//
+// The generator and datasource below are the connection baseline only.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}

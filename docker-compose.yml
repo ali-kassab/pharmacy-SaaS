@@ -1,0 +1,23 @@
+# Local development database only.
+# Trust authentication is used so no password is stored in the repository.
+# This file is not a production deployment configuration.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pharmacy-saas-postgres
+    environment:
+      POSTGRES_USER: pharmacy
+      POSTGRES_DB: pharmacy
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pharmacy -d pharmacy']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
