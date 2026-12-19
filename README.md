@@ -17,6 +17,7 @@ npm ci
 cp .env.example .env
 docker compose up -d
 npm run prisma:generate
+npm run db:migrate
 ```
 
 `.env` is git-ignored. Never commit it. `.env.example` documents the required variables and contains no secrets.
@@ -49,12 +50,19 @@ npm run typecheck         # TypeScript, strict, no emit
 npm run format:check      # Prettier
 ```
 
-Integration tests boot the real application against a real PostgreSQL; point `DATABASE_URL` at the compose database before running them:
+The integration suite creates and deletes its own rows, but it needs the schema applied first
+(`npm run db:migrate`). Integration tests boot the real application against a real PostgreSQL; point `DATABASE_URL` at the compose database before running them:
 
 ```bash
 docker compose up -d
 DATABASE_URL='postgresql://pharmacy@localhost:5432/pharmacy?schema=public' npm run test:integration
 ```
+
+## Database migrations
+
+`prisma/migrations/` holds the migration history and is committed. `npm run db:migrate` applies it
+(`prisma migrate deploy`, the same command CI runs); `npm run db:migrate:dev` creates a new migration
+during development. Never edit an applied migration; add a new one.
 
 ## Continuous integration
 

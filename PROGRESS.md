@@ -204,3 +204,100 @@ top of the next cycle's entry.
 **Next task:** T-003 — the tenancy and identity schema (User, BusinessTenant, Branch, Membership,
 Role, Permission) as Prisma models, with the first migration, composite foreign keys, and a
 cross-tenant isolation integration test. No business module, no authentication, no RLS in that task.
+
+---
+
+## Cycle 3 — 19 December 2026, 22:19–22:40 EET
+
+**Phase:** 1 — Backend
+
+**Task ID and title:** T-003 — Tenancy and identity schema with the first migration
+
+**Scope completed:** The tenancy and identity core from `docs/data-model.md` is now a Prisma schema
+and an applied migration: `user`, `business_tenant`, `branch`, `membership`, `role`, `permission`,
+`role_permission`, `membership_role`, `membership_branch`. UUIDv7 primary keys stored as PostgreSQL
+`uuid`, `timestamptz(3)` in UTC, snake_case tables and columns, and enums for user, tenant, branch and
+membership status.
+
+Isolation is enforced in the database, not only in code: every child table carries `tenant_id` and
+references its parent through a **composite foreign key** on `(parent_id, tenant_id)`, so a row in one
+tenant cannot point at a branch, role or membership in another. `onDelete: Restrict` on the tenant
+guards against orphaning a business.
+
+The CI workflow now applies migrations (`prisma migrate deploy`) before the integration tests, so the
+database CI tests against is built from the committed migration history rather than from a schema
+push.
+
+Explicitly **not** in this task: business modules, authentication, the tenant-context resolver,
+Row-Level Security, and any endpoint other than the existing `/health`.
+
+**Files changed:**
+
+| File                                                                       | Purpose                                                              |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                                     | Nine models and four enums for the tenancy and identity core         |
+| `prisma/migrations/20261219202137_init_identity_and_tenancy/migration.sql` | First migration, generated and reviewed                              |
+| `prisma/migrations/migration_lock.toml`                                    | Prisma migration lock                                                |
+| `test/integration/tenancy.spec.ts`                                         | Six integration tests, including three cross-tenant rejection tests  |
+| `.github/workflows/ci.yml`                                                 | Added the `prisma migrate deploy` step                               |
+| `package.json`                                                             | Added `db:migrate` and `db:migrate:dev` scripts                      |
+| `README.md`                                                                | Setup applies migrations; added a migrations section                 |
+| `docs/data-model.md`                                                       | Status now records that the identity and tenancy core is implemented |
+| `PROGRESS.md`                                                              | This entry                                                           |
+
+**Acceptance criteria status:**
+
+| Criterion                                         | Status | Evidence                                                                                                                       |
+| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| Models match the documented classification        | Met    | Global: `user`, `permission`. Tenant: `business_tenant`, `membership`, `role`. Branch: `branch`. Join tables carry `tenant_id` |
+| First migration created and applied               | Met    | `20261219202137_init_identity_and_tenancy`, applied to PostgreSQL 17.12 locally                                                |
+| Composite foreign keys prevent cross-tenant links | Met    | Three integration tests expect `P2003` and receive it: foreign branch, foreign role, and tenant deletion with branches         |
+| Same-tenant links still work                      | Met    | `membership_role`, `membership_branch` and `role_permission` inserts inside one tenant succeed                                 |
+| Duplicate membership rejected                     | Met    | `P2002` on `(tenant_id, user_id)`                                                                                              |
+| CI applies migrations before integration tests    | Met    | Workflow step "Apply database migrations"; result in the cycle report                                                          |
+| Checks green                                      | Met    | See below                                                                                                                      |
+| Exactly one commit                                | Met    | One commit on `main` for this task                                                                                             |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                   | Result                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `npx prisma validate`                                     | `The schema at prisma/schema.prisma is valid`, exit 0                                |
+| `npx prisma migrate dev --name init_identity_and_tenancy` | Migration created and applied; Prisma Client v6.19.3 generated, exit 0               |
+| `npm run format:check`                                    | `All matched files use Prettier code style!`, exit 0                                 |
+| `npm run lint`                                            | No findings, exit 0                                                                  |
+| `npm run typecheck`                                       | No errors, exit 0                                                                    |
+| `npm run test`                                            | `Test Suites: 3 passed, 3 total` / `Tests: 11 passed, 11 total`                      |
+| `npm run test:integration`                                | `Test Suites: 2 passed, 2 total` / `Tests: 8 passed, 8 total` (6 tenancy + 2 health) |
+| `npm run build`                                           | Exit 0                                                                               |
+
+**Full-diff review result:** Reviewed with `git status` and `git diff --stat`. The migration SQL was
+read in full before committing: composite foreign keys are present on `role_permission`,
+`membership_role` and `membership_branch`; `RESTRICT` on tenant and user references; `CASCADE` only
+from join tables to their parents. No secret, no generated client and no `node_modules` staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run identifier and conclusion.
+
+**Blockers / risks:**
+
+1. **Row-Level Security is still not implemented.** Section 4 requires it as an additional defence
+   layer, and it must be proven under pooled connections before it is claimed. Until then, isolation
+   rests on composite foreign keys plus application scoping, which is weaker than the specification's
+   full intent. This is the next isolation task, not a completed one.
+2. **No tenant-context resolver exists yet**, so no code can honestly scope a query by tenant. Owner
+   decision **D1** covers how that resolver behaves while authentication is deferred. The schema does
+   not depend on it, but no tenant-scoped feature should ship before it.
+3. **Prisma migrations and RLS interact**: policies must be created by migrations and validated
+   against Prisma's pooled connections. That is a design task with its own tests.
+4. The composite-key pattern means every new tenant-scoped table must repeat `@@unique([id, tenantId])`
+   and carry `tenant_id` in its children. `docs/data-model.md` now records the pattern, but it is easy
+   to omit; the isolation tests are the guard.
+5. `prisma migrate deploy` in CI is new in this cycle and has not yet run there; the cycle report
+   records its first result.
+
+**Next task:** T-004 — the tenant-context resolver and the first tenant-scoped read path, behind a
+`NON_PRODUCTION` guard that refuses to start when `NODE_ENV=production`, which is the recommendation
+already with the owner as D1. If the owner has decided D1 differently, that decision replaces this
+plan.

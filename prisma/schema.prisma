@@ -1,10 +1,11 @@
 // Prisma schema for the Pharmacy SaaS backend.
 //
-// Task T-001 deliberately adds NO models and NO migrations: domain entities are
-// introduced by the data-model task, after the owner approves the entity
-// classification required by section 9 of the specification.
+// Entity classification, identifier policy and data conventions are documented in
+// docs/data-model.md (section 9 of the specification requires both before migrations).
 //
-// The generator and datasource below are the connection baseline only.
+// This schema currently covers the tenancy and identity core only. Business modules
+// (catalogue, inventory, sales, purchasing, finance, CRM, prescriptions, orders,
+// subscriptions) follow in their own tasks.
 
 generator client {
   provider = "prisma-client-js"
@@ -13,4 +14,162 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  CLOSED
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+}
+
+/// A person. Global: a user is not owned by a tenant and holds no tenant data.
+model User {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  email     String     @unique
+  fullName  String     @map("full_name")
+  phone     String?
+  status    UserStatus @default(ACTIVE)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships Membership[]
+
+  @@map("user")
+}
+
+/// One independent pharmacy business. The tenant root.
+model BusinessTenant {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  name      String
+  slug      String       @unique
+  status    TenantStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branches    Branch[]
+  memberships Membership[]
+  roles       Role[]
+
+  @@map("business_tenant")
+}
+
+/// A physical branch of one business. Branch-scoped.
+model Branch {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  tenantId  String       @map("tenant_id") @db.Uuid
+  name      String
+  code      String
+  status    BranchStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant             BusinessTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  membershipBranches MembershipBranch[]
+
+  @@unique([tenantId, code])
+  // Composite key target: lets child rows reference a branch together with its tenant,
+  // so a row cannot point at a branch belonging to another tenant.
+  @@unique([id, tenantId])
+  @@map("branch")
+}
+
+/// Links a user to a business, and is the source of tenant context after authentication.
+model Membership {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  tenantId  String           @map("tenant_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  status    MembershipStatus @default(INVITED)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   BusinessTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roles    MembershipRole[]
+  branches MembershipBranch[]
+
+  @@unique([tenantId, userId])
+  @@unique([id, tenantId])
+  @@map("membership")
+}
+
+/// A named set of permissions inside one business.
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      BusinessTenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  permissions RolePermission[]
+  memberships MembershipRole[]
+
+  @@unique([tenantId, name])
+  @@unique([id, tenantId])
+  @@map("role")
+}
+
+/// The catalogue of actions the platform understands. Global reference data.
+model Permission {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  key         String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  roles RolePermission[]
+
+  @@map("permission")
+}
+
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  tenantId     String @map("tenant_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  role       Role       @relation(fields: [roleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+  @@map("role_permission")
+}
+
+model MembershipRole {
+  membershipId String @map("membership_id") @db.Uuid
+  tenantId     String @map("tenant_id") @db.Uuid
+  roleId       String @map("role_id") @db.Uuid
+
+  membership Membership @relation(fields: [membershipId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([membershipId, roleId])
+  @@map("membership_role")
+}
+
+model MembershipBranch {
+  membershipId String @map("membership_id") @db.Uuid
+  tenantId     String @map("tenant_id") @db.Uuid
+  branchId     String @map("branch_id") @db.Uuid
+
+  membership Membership @relation(fields: [membershipId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  branch     Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([membershipId, branchId])
+  @@map("membership_branch")
 }

@@ -19,6 +19,8 @@
     "test": "jest --config jest.config.js",
     "test:integration": "jest --config jest.integration.config.js --runInBand",
     "prisma:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
     "compose:up": "docker compose up -d",
     "compose:down": "docker compose down"
   },

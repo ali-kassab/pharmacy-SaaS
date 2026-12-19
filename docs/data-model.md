@@ -1,8 +1,10 @@
 # Data model baseline
 
-**Status:** proposed, not implemented. This document is the classification that section 9 of the
-specification requires before any entity is implemented or any migration is created. The Prisma
-schema and the first migration follow in the next task, built from this document.
+**Status:** the classification is implemented for the **tenancy and identity core** (T-003): `user`,
+`business_tenant`, `branch`, `membership`, `role`, `permission`, `role_permission`, `membership_role`,
+`membership_branch`, with composite foreign keys that make a cross-tenant link impossible. Every other
+entity below is still a proposal and is implemented by its own later task. Row-Level Security is not
+implemented yet.
 
 **Authority:** specification version 1.0 (19 December 2026), sections 4 (multi-tenancy), 8 (functional
 modules) and 9 (data and business rules). Where this document proposes a technical default, it says

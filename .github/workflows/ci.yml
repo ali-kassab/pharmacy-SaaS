@@ -46,6 +46,9 @@ jobs:
       - name: Generate Prisma client
         run: npm run prisma:generate
 
+      - name: Apply database migrations
+        run: npx prisma migrate deploy
+
       - name: Check formatting
         run: npm run format:check
 
