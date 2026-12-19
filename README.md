@@ -60,6 +60,12 @@ DATABASE_URL='postgresql://pharmacy@localhost:5432/pharmacy?schema=public' npm r
 
 `.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.
 
+## Data model
+
+`docs/data-model.md` classifies every entity as global, tenant-scoped or branch-scoped, and records the
+identifier, money, timestamp and deletion policies that the schema follows. Read it before adding a
+model or a migration.
+
 ## Project rules
 
 The authoritative engineering baseline is the project owner's specification (version 1.0, 19 December 2026). Work proceeds in strict phase gates, one small verifiable task per three-hour cycle, with the progress log in `PROGRESS.md` as the handover record.

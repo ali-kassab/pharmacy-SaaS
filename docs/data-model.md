@@ -1,0 +1,179 @@
+# Data model baseline
+
+**Status:** proposed, not implemented. This document is the classification that section 9 of the
+specification requires before any entity is implemented or any migration is created. The Prisma
+schema and the first migration follow in the next task, built from this document.
+
+**Authority:** specification version 1.0 (19 December 2026), sections 4 (multi-tenancy), 8 (functional
+modules) and 9 (data and business rules). Where this document proposes a technical default, it says
+so and names it as a proposal. Where the specification is silent, the item is listed in section 9
+below as an open question for the owner rather than decided here.
+
+---
+
+## 1. The three scopes
+
+Section 4 fixes a shared database with a shared schema: one PostgreSQL database, shared tables, one
+`Business Tenant` per independent pharmacy business, one or more `Branch` rows per business.
+
+| Scope             | Meaning                                                                | Rule                                                                                         |
+| ----------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **Global**        | Platform-wide reference data, owned by the platform, never by a tenant | Carries no `tenant_id`. Must never be filtered by tenant, and must never be tenant-specific. |
+| **Tenant-scoped** | Belongs to one `BusinessTenant`                                        | Carries `tenant_id` on every row.                                                            |
+| **Branch-scoped** | Belongs to one `Branch` of one tenant                                  | Carries `tenant_id` **and** `branch_id`. Branch scope always implies tenant scope.           |
+
+Rules that follow from section 4 and apply to every table below:
+
+1. `tenant_id` is never accepted from the client as authorisation. It is derived from an authenticated
+   membership. While authentication is deferred (owner decision D1), the development resolver stands
+   in for it and must refuse to start when `NODE_ENV=production`.
+2. Cross-tenant relationships are prevented by composite foreign keys, so a row cannot point at a
+   parent in a different tenant.
+3. PostgreSQL Row-Level Security is the additional defence layer, not the primary one. Its design is
+   validated against Prisma transactions and connection pooling before it is claimed to work.
+
+## 2. Identity and access
+
+| Entity                                          | Scope                                 | Notes                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `User`                                          | Global                                | A person. One user may hold memberships in several businesses (section 4). Holds credentials and profile only; no tenant data.      |
+| `BusinessTenant`                                | Global (as the tenant root)           | One independent pharmacy business. The row other tenant records point at.                                                           |
+| `Branch`                                        | Tenant-scoped                         | A physical pharmacy branch of one business.                                                                                         |
+| `Membership`                                    | Tenant-scoped                         | Links `User` to `BusinessTenant`, and carries the role(s) held in that business. The source of tenant context after authentication. |
+| `Role`                                          | Tenant-scoped                         | A named set of permissions inside one business (owner, manager, cashier, pharmacist, storekeeper…).                                 |
+| `Permission`                                    | Global                                | The catalogue of actions the platform understands. Reference data, not tenant data.                                                 |
+| `RoleAssignment` / membership–branch assignment | Tenant-scoped                         | Which branches a membership may operate, for branch-level access.                                                                   |
+| `AuditLog`                                      | Tenant-scoped, branch when applicable | Actor, tenant, branch, timestamp, action, entity reference (section 9). Append-only.                                                |
+| `Session` / refresh token (later)               | Global to the user                    | Added by the authentication task, not by this baseline.                                                                             |
+
+## 3. Catalogue
+
+| Entity                                                                | Scope         | Notes                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Medicine` (central catalogue)                                        | **Global**    | Platform-wide master: brand name, active ingredient, manufacturer, strength, dosage form, barcode, category (section 8). Explicitly not tenant-scoped (section 4). Source of the data is owner decision D3.           |
+| `ActiveIngredient`, `DosageForm`, `MedicineCategory`, `UnitOfMeasure` | **Global**    | Reference lists the catalogue points at.                                                                                                                                                                              |
+| `Product`                                                             | Tenant-scoped | What a business actually sells or stocks: the tenant's own product record, linked to a `Medicine` when it is a medicine, with the tenant's own names, units and barcodes. Local, non-medicine products live here too. |
+| `ProductBarcode`                                                      | Tenant-scoped | A tenant may use several barcodes for one product.                                                                                                                                                                    |
+| `ProductPrice`                                                        | Tenant-scoped | Selling price and tax configuration. Branch-level price overrides are **not** in the specification — see open question 4.                                                                                             |
+
+## 4. Inventory (branch-scoped)
+
+Stock is physical, so it lives at a branch.
+
+| Entity                                | Scope                                            | Notes                                                                                                                    |
+| ------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `StockItem`                           | Branch                                           | Current quantity of a product at a branch.                                                                               |
+| `StockBatch`                          | Branch                                           | Batch number and expiry date for a quantity of a product at a branch; expiry and damaged-stock reporting read from here. |
+| `StockMovement`                       | Branch                                           | Every change of quantity with a reason and a reference to what caused it. Append-only; corrections are new movements.    |
+| `Stocktake` / `StocktakeLine`         | Branch                                           | A counted stocktake and its lines, with the resulting adjustments expressed as movements.                                |
+| `StockTransfer` / `StockTransferLine` | Tenant, with `from_branch_id` and `to_branch_id` | A transfer spans two branches of the same tenant, so it is tenant-scoped with two branch references.                     |
+
+## 5. Sales, POS and returns (branch-scoped)
+
+| Entity                                | Scope  | Notes                                                                                                                                             |
+| ------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Sale` (invoice)                      | Branch | POS sale or invoice. Number allocation depends on owner decision D2.                                                                              |
+| `SaleLine`                            | Branch | Product, batch, quantity, unit price, discount, tax.                                                                                              |
+| `SalePayment`                         | Branch | One payment against a sale; a sale may be paid in parts.                                                                                          |
+| `SaleReturn` / `SaleReturnLine`       | Branch | Returns reference the original sale; they never delete or edit it.                                                                                |
+| `SuspendedSale` / `SuspendedSaleLine` | Branch | Parked carts.                                                                                                                                     |
+| `IdempotencyKey`                      | Branch | Client-generated key per offline operation (section 7), unique per tenant, with the stored result so a retried operation cannot be applied twice. |
+
+## 6. Purchasing and suppliers (tenant-scoped)
+
+| Entity                                    | Scope                                  | Notes                                                                           |
+| ----------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
+| `Supplier`                                | Tenant                                 |                                                                                 |
+| `PurchaseOrder` / `PurchaseOrderLine`     | Tenant, with `branch_id` for delivery  | Ordered quantities and prices.                                                  |
+| `PurchaseInvoice` / `PurchaseInvoiceLine` | Tenant, with `branch_id` for receiving | The supplier's invoice; stock arrives through `StockBatch` and `StockMovement`. |
+| `SupplierPayment`                         | Tenant                                 | Payments against supplier invoices (payables).                                  |
+| `SupplierPriceQuote`                      | Tenant                                 | Price comparison across suppliers (section 8).                                  |
+
+## 7. Finance, employees, customers, prescriptions, orders, notifications
+
+| Entity                                  | Scope                                | Notes                                                                                                                            |
+| --------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `CashRegister`                          | Branch                               | A till at a branch.                                                                                                              |
+| `CashShift` / `ShiftClosing`            | Branch                               | Opening float, closing count, variance.                                                                                          |
+| `Expense`                               | Tenant, branch when paid at a branch | Expenses and income entries.                                                                                                     |
+| `EmployeeRecord`                        | Tenant, branch assignment            | Employment details that are not identity: job title, branch assignment, activity history. The person is a `User` + `Membership`. |
+| `Customer`                              | Tenant                               | CRM profile; a person is not shared across businesses.                                                                           |
+| `CustomerConsent`                       | Tenant                               | Consent for communication (section 8, CRM).                                                                                      |
+| `LoyaltyAccount` / `LoyaltyTransaction` | Tenant                               | Points balance and history.                                                                                                      |
+| `Prescription` / `PrescriptionLine`     | Branch                               | Recorded as data only. No dispensing logic, no interaction checking, no advice (sections 8 and 9; flagged in the gap report).    |
+| `Order` / `OrderLine`                   | Branch                               | Customer order intake and status.                                                                                                |
+| `CourierAssignment`                     | Branch                               | Delivery assignment and status tracking.                                                                                         |
+| `Notification`                          | Tenant, branch when branch-specific  | Inventory, expiry, order and subscription alerts, with read state.                                                               |
+| `Attachment`                            | Tenant, branch when branch-specific  | Metadata, object key, ownership and access metadata for S3-compatible storage (section 6). The bytes never live in PostgreSQL.   |
+
+## 8. Subscription and platform administration
+
+| Entity                                        | Scope            | Notes                                                                                                                        |
+| --------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Plan` / `PlanFeature` / `PlanLimit`          | **Global**       | Platform-defined subscription plans, entitlements, branch and user limits. Gateway integration depends on owner decision D4. |
+| `Subscription`                                | Tenant           | The business's current subscription, its period and its state.                                                               |
+| `SubscriptionInvoice` / `SubscriptionPayment` | Tenant           | Billing records for the subscription.                                                                                        |
+| `SuperAdminUser`                              | **Global**       | Platform staff, deliberately outside tenant memberships.                                                                     |
+| `SupportNote` / `ServiceHealthRecord`         | Global or tenant | Platform support and service-health records (section 8, Super Admin).                                                        |
+
+## 9. Identifier policy (proposal)
+
+Section 9 requires one consistent strategy, documented before the first migration, with no arbitrary
+mixing.
+
+- **Primary keys:** UUID, generated by the application, stored as PostgreSQL `uuid`. Every table uses
+  the same type, so no join compares different identifier types and no table depends on a sequence.
+- **Version:** UUIDv7 (time-ordered) is proposed over UUIDv4, because insert locality matters for the
+  high-volume tables (stock movements, sale lines) and it keeps identifiers unguessable. Prisma
+  supports `@default(uuid(7))`; the column stays `uuid`, so a later switch to v4 is a generator change,
+  not a migration of data.
+- **Business numbers** (invoice numbers, purchase numbers, receipt numbers) are **not** primary keys.
+  They are separate, human-readable, tenant-visible fields with their own uniqueness constraint. How
+  they are allocated offline is owner decision D2 and is not decided here.
+- **External identifiers** (barcodes, supplier references) are plain attributes, never primary keys.
+- **No composite business keys** as primary keys.
+
+## 10. Money, quantities, timestamps, naming (proposal)
+
+- **Money:** Prisma `Decimal`, PostgreSQL `numeric`. Never floating point. Amounts `numeric(14,2)`;
+  unit prices `numeric(14,4)` so a unit price and a line total can both be exact. EGP only; no
+  multi-currency behaviour without approval.
+- **Quantities:** `numeric(14,3)`, so partial packs are representable without deciding the policy now.
+- **Timestamps:** `timestamptz(3)` everywhere, stored in UTC. Display timezone is a single documented
+  constant (`Africa/Cairo`); no local-time storage, no per-row timezone column.
+- **Naming:** tables and columns in `snake_case` through Prisma `@@map`/`@map`; Prisma models in
+  PascalCase. Singular table names (`sale`, `stock_movement`).
+- **Audit columns:** `created_at`, `updated_at`, `created_by`, `updated_by` on tenant and branch
+  records; append-only tables carry `created_at`/`created_by` only.
+- **Deletion:** no hard deletes of financial, inventory or audit records. Records are voided or
+  reversed by a new record that references the original; the original is never edited or removed.
+
+## 11. Tenant isolation plan
+
+1. `tenant_id` on every tenant and branch table, `branch_id` on every branch table, both `NOT NULL`.
+2. Composite foreign keys so a child row cannot reference a parent in another tenant.
+3. Application-level scoping in services and queries, derived from the authenticated membership.
+4. Row-Level Security policies keyed on a session variable set inside the transaction, with the
+   pooling interaction validated by integration tests before RLS is claimed effective.
+5. Cross-tenant isolation tests as a required part of the suite (section 11), written with the first
+   tenant-scoped table rather than afterwards.
+
+## 12. Open questions for the owner
+
+None of these blocks this document; each blocks the entity named.
+
+1. **Medicine catalogue source (D3).** Until decided, `Medicine` is a table with no data. Manual
+   entry plus a demo seed flagged non-production is the recommendation already with the owner.
+2. **Invoice numbering offline (D2).** Blocks the `Sale` number field only; the rest of `Sale` is
+   unaffected.
+3. **Tenant context before authentication (D1).** Blocks the resolver, not the schema.
+4. **Branch-level price overrides.** Section 8 does not say whether one product may be priced
+   differently per branch. Proposed default: tenant-level price only, branch overrides added later if
+   the owner wants them.
+5. **Employee records.** Section 8 lists employees and permissions, and section 4 puts membership at
+   the business level. Proposed default: employment details are tenant-scoped with a branch
+   assignment; salary and payroll are not in the specification and are not modelled.
+6. **Prescriptions.** Modelled as recorded data only, with no dispensing or interaction logic, which
+   is what sections 8 and 9 support and what the gap report flagged.
+7. **Customer identity across businesses.** Proposed default: a `Customer` belongs to one business and
+   is never shared between tenants, because sharing would move personal data across tenants.

@@ -95,11 +95,15 @@ Web, Desktop or Mobile code.
 commit. Every file is part of the T-001 scope; no generated output (`node_modules/`, `dist/`,
 coverage) is staged; no `.env`, no credential and no lockfile noise beyond `package-lock.json`.
 
-**Commit:** one commit on `main` for this task. A commit cannot contain its own hash, so the hash is
-recorded in the cycle report to the owner and at the top of the next cycle's entry. To see it:
-`git log --oneline -1`.
+**Commit:** `b01ac8ac271032a841cd1f8df7985bd7cb101845` — "T-001: add backend foundation scaffold",
+author and committer `Ali Kassab <110043853+ali-kassab@users.noreply.github.com>`, one commit, no
+trailer.
 
-**Push result:** recorded in the cycle report to the owner, including the CI run identifier.
+**Push result:** pushed to `main` as `1868656..b01ac8a`. CI run
+[50505215292](https://github.com/ali-kassab/pharmacy-SaaS/actions/runs/50505215292) completed with
+conclusion **success** (run 1, attempt 1, 58 s end to end; job "Install, lint, type-check, test,
+build" 47 s; every step passed, including the integration tests against the `postgres:16-alpine`
+service container).
 
 **Blockers / risks:**
 
@@ -120,3 +124,83 @@ recorded in the cycle report to the owner and at the top of the next cycle's ent
 unfinished item is the data-model baseline (entity classification per section 9, then the Prisma
 schema and the first migration). The owner's staged decisions D1–D4 are not implemented until the
 owner decides, and nothing in this repository depends on them yet.
+
+---
+
+## Cycle 2 — 19 December 2026, 19:19–19:40 EET
+
+**Phase:** 1 — Backend
+
+**Task ID and title:** T-002 — Data model baseline: entity classification and identifier policy
+
+**Scope completed:** Section 9 of the specification requires every data entity to be classified as
+Global, Tenant-scoped or Branch-scoped before it is implemented, and requires the identifier strategy
+to be documented before the first migration. This task produces that document: `docs/data-model.md`.
+It classifies every entity the specification names across the twenty modules of section 8, states the
+scope rules that follow from section 4, and records the identifier, money, quantity, timestamp,
+naming, audit and deletion policies as explicit proposals. It also lists the seven points where the
+specification is silent and where the owner, not the agent, decides.
+
+No code, no Prisma model and no migration were added in this task. The schema and the first migration
+are the next task and are built from this document.
+
+**Files changed:**
+
+| File                 | Purpose                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `docs/data-model.md` | New. Entity classification, scope rules, identifier policy, data conventions, tenant isolation plan, open questions |
+| `README.md`          | One added line pointing at the data model document                                                                  |
+| `PROGRESS.md`        | This entry; cycle 1's commit hash and CI result filled in                                                           |
+
+**Acceptance criteria status:**
+
+| Criterion                                           | Status | Evidence                                                                                                                                                                                            |
+| --------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every entity named in section 8 is classified       | Met    | `docs/data-model.md` sections 2–8 cover identity, catalogue, inventory, sales, purchasing, finance, employees, CRM, prescriptions, orders, notifications, subscriptions and platform administration |
+| Every entity carries exactly one scope              | Met    | Scope column on every table, with the rule that branch scope implies tenant scope                                                                                                                   |
+| Identifier policy documented before any migration   | Met    | Section 9: UUID (UUIDv7 proposed), business numbers kept separate from primary keys                                                                                                                 |
+| Section 4 rules carried into the model              | Met    | Section 1 rules: tenant_id never trusted from the client, composite foreign keys, RLS as a defence layer only                                                                                       |
+| No entity decided where the specification is silent | Met    | Section 12 lists seven open questions with proposed defaults, none implemented                                                                                                                      |
+| No code, schema or migration added                  | Met    | `git diff --stat` shows documentation only                                                                                                                                                          |
+| Checks still green                                  | Met    | See commands below                                                                                                                                                                                  |
+| Exactly one commit                                  | Met    | One commit on `main` for this task                                                                                                                                                                  |
+
+**Commands executed and exact results:**
+
+| Command                                   | Result                                                          |
+| ----------------------------------------- | --------------------------------------------------------------- |
+| `npx prettier --write docs/data-model.md` | Formatted, exit 0                                               |
+| `npm run format:check`                    | `All matched files use Prettier code style!`, exit 0            |
+| `npm run lint`                            | No findings, exit 0                                             |
+| `npm run typecheck`                       | No errors, exit 0                                               |
+| `npm run test`                            | `Test Suites: 3 passed, 3 total` / `Tests: 11 passed, 11 total` |
+| `npm run build`                           | Exit 0                                                          |
+
+The integration suite was not re-run in this cycle because no runtime code changed and the previous
+cycle's run against a real PostgreSQL 17.12 stands; CI re-runs it on this push regardless.
+
+**Full-diff review result:** `git status` and `git diff --stat` reviewed before the commit.
+Documentation only: `docs/data-model.md` added, one line added to `README.md`, `PROGRESS.md` updated.
+No source file, no schema, no migration, no dependency and no lockfile change.
+
+**Commit:** one commit on `main` for this task; the hash is recorded in the cycle report and at the
+top of the next cycle's entry.
+
+**Push result:** recorded in the cycle report, with the CI run identifier and its conclusion.
+
+**Blockers / risks:**
+
+1. The classification is a proposal until the owner accepts it. If he rejects a scope, the affected
+   tables change before any migration exists, which is the cheapest possible moment to change them.
+2. Owner decision **D2** (offline invoice numbering) blocks the sale-number field only; the rest of
+   the sales model is unaffected.
+3. Owner decision **D3** (medicine catalogue source) blocks catalogue data, not the catalogue tables.
+4. Owner decision **D1** (tenant context while authentication is deferred) blocks the resolver, not
+   the schema, but the first tenant-scoped table must not ship without a resolver that refuses to run
+   in production.
+5. Row-Level Security is planned but not implemented or proven; it must not be described as effective
+   until integration tests prove isolation under pooled connections.
+
+**Next task:** T-003 — the tenancy and identity schema (User, BusinessTenant, Branch, Membership,
+Role, Permission) as Prisma models, with the first migration, composite foreign keys, and a
+cross-tenant isolation integration test. No business module, no authentication, no RLS in that task.
