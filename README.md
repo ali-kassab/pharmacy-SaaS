@@ -64,6 +64,20 @@ DATABASE_URL='postgresql://pharmacy@localhost:5432/pharmacy?schema=public' npm r
 (`prisma migrate deploy`, the same command CI runs); `npm run db:migrate:dev` creates a new migration
 during development. Never edit an applied migration; add a new one.
 
+## Tenant isolation
+
+Two layers are in place. Composite foreign keys make a cross-tenant link impossible in the schema, and
+Row-Level Security policies restrict every tenant table to the transaction-local setting
+`app.tenant_id`, so a connection without a tenant sees no tenant rows at all.
+
+RLS only applies to a non-superuser connection. The application must therefore connect as the
+restricted role `pharmacy_app`, which the migrations create; the owner connection used by migrations
+and by the integration fixtures bypasses the policies by design. `test/integration/rls.spec.ts` proves
+the isolation, including under concurrent pooled connections.
+
+Nothing yet sets `app.tenant_id` at runtime: that is the tenant-context resolver, which is an open
+owner decision.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.

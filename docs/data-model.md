@@ -150,15 +150,34 @@ mixing.
 - **Deletion:** no hard deletes of financial, inventory or audit records. Records are voided or
   reversed by a new record that references the original; the original is never edited or removed.
 
-## 11. Tenant isolation plan
+## 11. Tenant isolation, as implemented
 
-1. `tenant_id` on every tenant and branch table, `branch_id` on every branch table, both `NOT NULL`.
-2. Composite foreign keys so a child row cannot reference a parent in another tenant.
-3. Application-level scoping in services and queries, derived from the authenticated membership.
-4. Row-Level Security policies keyed on a session variable set inside the transaction, with the
-   pooling interaction validated by integration tests before RLS is claimed effective.
-5. Cross-tenant isolation tests as a required part of the suite (section 11), written with the first
-   tenant-scoped table rather than afterwards.
+Section 4 requires four layers. Their state after T-003 and T-004:
+
+1. **Tenant columns.** `tenant_id` on every tenant table and `branch_id` on every branch table, both
+   `NOT NULL`. Implemented.
+2. **Composite foreign keys.** Children reference their parent on `(parent_id, tenant_id)`, so a row
+   cannot point at a branch, role or membership in another tenant. Implemented and covered by
+   integration tests that expect and receive the rejection.
+3. **Application-level scoping.** Not implemented. This is the tenant-context resolver, which is
+   owner decision D1 and has not been decided.
+4. **Row-Level Security.** Implemented for the tenancy and identity core. Policies key on
+   `app_current_tenant_id()`, which reads the transaction-local setting `app.tenant_id`. A connection
+   that never set a tenant sees no tenant rows rather than all of them, and a write for another tenant
+   is refused. `test/integration/rls.spec.ts` proves this, including twelve concurrent transactions on
+   pooled connections, which is the validation section 4 demands before RLS may be called effective.
+
+What RLS does not cover yet, stated plainly:
+
+- **`user` and `permission` have no policy.** `permission` is global reference data. `user` is global
+  identity, and access control for user rows belongs to the authentication task; until then the
+  application role can read every user row. This is a real gap, not a design choice.
+- **Superusers bypass RLS**, and so does the table owner. The application must therefore connect as
+  the restricted role `pharmacy_app` in every environment for the policies to mean anything. That role
+  is created by migration, but provisioning its credential in each environment is a deployment task
+  that is still open.
+- **Who sets `app.tenant_id`** is not decided here. Any resolver, development-only or real, sets it
+  inside the transaction; that is the interface, and filling it is D1.
 
 ## 12. Open questions for the owner
 

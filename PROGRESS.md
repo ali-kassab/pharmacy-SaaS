@@ -344,3 +344,90 @@ package is consumed, whether Electron wraps the web build) stay open and stay th
 
 **Next task:** unchanged, T-004, the tenant-context resolver behind a `NON_PRODUCTION` guard, at the
 next scheduled cycle.
+
+---
+
+## Cycle 4: 20 December 2026, 01:20-01:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-004, Row-Level Security for the tenancy and identity core
+
+**Why this task and not the tenant-context resolver.** The planned T-004 was the resolver. The
+resolver is owner decision D1, and D1 has not been decided, so building it would mean implementing a
+staged decision the owner has not made. RLS is required by section 4 regardless of which D1 shape he
+chooses, and it is the database-side contract any resolver will later fill, so it was done first.
+
+**Scope completed:** A migration creates the restricted role `pharmacy_app` (`NOSUPERUSER`,
+`NOBYPASSRLS`), grants it table and sequence access, and enables Row-Level Security with a
+`tenant_isolation` policy on `business_tenant`, `branch`, `membership`, `role`, `role_permission`,
+`membership_role` and `membership_branch`. Policies compare the row's tenant against
+`app_current_tenant_id()`, a function over the transaction-local setting `app.tenant_id`, so a
+connection that never set a tenant sees no tenant rows rather than all of them, and a write for
+another tenant is refused.
+
+The proof section 4 demands is `test/integration/rls.spec.ts`: five tests, including twelve concurrent
+transactions on pooled connections, each asserting it sees only its own tenant.
+
+Nothing sets `app.tenant_id` at runtime. The tests set it themselves from their fixtures. Deciding who
+sets it is D1 and remains open.
+
+**Files changed:**
+
+| File                                                                  | Purpose                                                               |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `prisma/migrations/20261219232217_rls_tenant_isolation/migration.sql` | Role, grants, `app_current_tenant_id()`, seven policies               |
+| `test/integration/rls.spec.ts`                                        | Five tests proving isolation, including under concurrency             |
+| `docs/data-model.md`                                                  | Section 11 rewritten as "as implemented", with the gaps stated        |
+| `README.md`                                                           | Tenant isolation section: the two layers and the app-role requirement |
+| `PROGRESS.md`                                                         | This entry                                                            |
+
+**Acceptance criteria status:**
+
+| Criterion                                | Status | Evidence                                                                       |
+| ---------------------------------------- | ------ | ------------------------------------------------------------------------------ |
+| Policies installed on every tenant table | Met    | Seven tables; `user` and `permission` are global and documented as unprotected |
+| A tenant sees only its own rows          | Met    | Test 1: tenant A sees its two branches and not B's                             |
+| A connection with no tenant sees nothing | Met    | Test 2: zero branches, zero tenants                                            |
+| A write for another tenant is refused    | Met    | Test 3: rejected with a row-level security error                               |
+| Isolation holds under pooled connections | Met    | Test 4: twelve concurrent transactions, alternating tenants                    |
+| Superuser bypass documented, not hidden  | Met    | Test 5 asserts the owner connection sees both tenants; README and docs say so  |
+| No tenant-id source invented             | Met    | The tests set `app.tenant_id` from their own fixtures; no resolver exists      |
+| Checks green                             | Met    | See below                                                                      |
+| Exactly one commit                       | Met    | One commit on `main` for this task                                             |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                            | Result                                                 |
+| ------------------------------------------------------------------ | ------------------------------------------------------ |
+| `npx prisma migrate dev --create-only --name rls_tenant_isolation` | Migration created                                      |
+| `npx prisma migrate dev`                                           | Applied; Prisma Client v6.19.3 generated, exit 0       |
+| `npx jest test/integration/rls.spec.ts`                            | 1 suite, 5 tests passed                                |
+| `npm run test:integration`                                         | 3 suites, 13 tests passed (5 RLS, 6 tenancy, 2 health) |
+| `npm run format:check`                                             | `All matched files use Prettier code style!`, exit 0   |
+| `npm run lint`                                                     | No findings, exit 0                                    |
+| `npm run typecheck`                                                | No errors, exit 0                                      |
+| `npm run test`                                                     | 3 suites, 11 tests passed                              |
+| `npm run build`                                                    | Exit 0                                                 |
+
+**Full-diff review result:** Migration SQL read in full before applying. One migration, one test file,
+two documentation files and this log. No secret, no generated client, no dependency change.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D1 remains open** and blocks the resolver, and therefore every tenant-scoped endpoint.
+2. **`user` rows are readable by the application role.** Access control for user rows belongs to the
+   authentication task. Until then RLS protects tenant data but not the identity table.
+3. **The application must connect as `pharmacy_app`** for any of this to apply; the superuser bypass is
+   asserted in a test so it cannot be forgotten. Provisioning that credential per environment is a
+   deployment task, still open.
+4. **Prisma runs as the owner** for migrations, which is correct, but any future raw SQL or migration
+   that assumes it can read tenant rows as the app role must set `app.tenant_id` first.
+
+**Next task:** T-005, the tenant-context resolver behind a `NON_PRODUCTION` guard, once D1 is decided.
+If D1 is decided as "defer tenant-scoped endpoints until authentication", the next task becomes the
+authentication groundwork instead.
