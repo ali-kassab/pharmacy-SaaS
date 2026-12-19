@@ -56,7 +56,7 @@ Rules that follow from section 4 and apply to every table below:
 | `ActiveIngredient`, `DosageForm`, `MedicineCategory`, `UnitOfMeasure` | **Global**    | Reference lists the catalogue points at.                                                                                                                                                                              |
 | `Product`                                                             | Tenant-scoped | What a business actually sells or stocks: the tenant's own product record, linked to a `Medicine` when it is a medicine, with the tenant's own names, units and barcodes. Local, non-medicine products live here too. |
 | `ProductBarcode`                                                      | Tenant-scoped | A tenant may use several barcodes for one product.                                                                                                                                                                    |
-| `ProductPrice`                                                        | Tenant-scoped | Selling price and tax configuration. Branch-level price overrides are **not** in the specification — see open question 4.                                                                                             |
+| `ProductPrice`                                                        | Tenant-scoped | Selling price and tax configuration. Branch-level price overrides are **not** in the specification, see open question 4.                                                                                              |
 
 ## 4. Inventory (branch-scoped)
 
