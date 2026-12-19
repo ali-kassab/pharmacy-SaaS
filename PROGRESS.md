@@ -301,3 +301,45 @@ from join tables to their parents. No secret, no generated client and no `node_m
 `NON_PRODUCTION` guard that refuses to start when `NODE_ENV=production`, which is the recommendation
 already with the owner as D1. If the owner has decided D1 differently, that decision replaces this
 plan.
+
+---
+
+## Cycle 3 addendum — 19 December 2026, 23:05 EET
+
+**Phase:** 1 — Backend (documentation only; no development task)
+
+**Task ID and title:** L-001 — Record the owner's repository layout decision
+
+**Scope completed:** The owner gave a standing instruction on repository layout at 23:04. It is
+recorded in `docs/repository-layout.md` with his rules quoted as rules, the decision's date and
+source, what it settles, and what it leaves open. Nothing was created, moved or restructured: no
+frontend directories, no backend change, no effect on T-004.
+
+**Files changed:** `docs/repository-layout.md` (new), `PROGRESS.md` (this entry).
+
+**Acceptance criteria status:**
+
+| Criterion                                                 | Status | Evidence                                                         |
+| --------------------------------------------------------- | ------ | ---------------------------------------------------------------- |
+| Recorded in documentation, not in the data-model document | Met    | `docs/repository-layout.md`                                      |
+| Owner's rules quoted, not paraphrased into advice         | Met    | Section "The rules, as the owner stated them"                    |
+| Nothing created or restructured                           | Met    | `git status` shows two documentation files only                  |
+| Open points left open                                     | Met    | Three open points recorded, including the backend's own location |
+
+**Commands executed and exact results:** `npx prettier --write docs/repository-layout.md` (exit 0);
+`npm run format:check` (`All matched files use Prettier code style!`); `npm run lint` (no findings);
+`npm run typecheck` (no errors); `npm run test` (3 suites, 11 tests passed); `npm run build` (exit 0).
+
+**Full-diff review result:** documentation only, no code, no configuration, no schema.
+
+**Commit:** one commit on `main` for this instruction; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:** none. One recorded ambiguity worth the owner's attention: his diagram places the
+backend under `backend/`, while the backend currently sits at the repository root and this decision
+explicitly does not authorise moving it. If he wants the backend under `backend/`, that is a separate
+instruction.
+
+**Next task:** unchanged — T-004, the tenant-context resolver behind a `NON_PRODUCTION` guard, at the
+next scheduled cycle.
