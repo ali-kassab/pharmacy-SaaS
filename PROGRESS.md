@@ -675,3 +675,25 @@ dependency, no secret, no generated client staged.
 
 **Next task:** T-008 is the tenant-context resolver, and it cannot start until D1 is decided. If D1 is
 still open at the next cycle, the cycle will report that and change nothing.
+
+---
+
+## Standing by: 20 December 2026, 10:30 EET
+
+**Status:** paused at a clean stopping point, waiting on owner decision D1.
+
+The three-hourly cycle is suspended on the main agent's instruction. The reason is in the log above:
+after T-007 every remaining backend task is tenant-scoped, and tenant context is D1. Continuing would
+produce cycles that report "still blocked" without changing the repository.
+
+**What was added before pausing:** `docs/decision-d1-costing.md`, a costing of the three D1 shapes.
+It records what each shape changes, whether the RLS work survives it (it does, in all three), roughly
+how much code each touches, and what each leaves for later. It is a costing, not a recommendation, so
+the decision is not made blind.
+
+**State at the pause:** seven commits on `main`, all CI green, working tree clean. Foundation, tenancy
+schema, RLS proven under pooled connections, append-only audit log, API conventions, global medicine
+catalogue. One endpoint, `/health`.
+
+**What unblocks it:** D1, in any shape. The next task after that is the tenant-context resolver, and
+the first tenant-scoped endpoint follows it.
