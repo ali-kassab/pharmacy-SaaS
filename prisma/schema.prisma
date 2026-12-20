@@ -199,3 +199,40 @@ model AuditLog {
   @@index([tenantId, entityType, entityId])
   @@map("audit_log")
 }
+
+/// Global catalogue. Platform-wide reference data, never tenant-scoped (section 4): a pharmacy
+/// business does not own its medicines, it stocks them.
+///
+/// Deliberately flat: the specification names brand name, active ingredient, manufacturer,
+/// strength, dosage form, barcode and categories as attributes of a product, so they are stored as
+/// attributes here rather than normalised into reference tables the owner has not asked for.
+/// No rows are created by any task: the catalogue source is owner decision D3.
+model MedicineCategory {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  medicines Medicine[]
+
+  @@map("medicine_category")
+}
+
+model Medicine {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  brandName        String   @map("brand_name")
+  activeIngredient String   @map("active_ingredient")
+  manufacturer     String
+  strength         String
+  dosageForm       String   @map("dosage_form")
+  barcode          String?  @unique
+  categoryId       String?  @map("category_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  category MedicineCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([brandName])
+  @@index([activeIngredient])
+  @@map("medicine")
+}

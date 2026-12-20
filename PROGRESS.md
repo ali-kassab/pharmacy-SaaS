@@ -592,3 +592,86 @@ change, no secret.
 **Next task:** T-007. D1 still decides the shape: the resolver if answered, otherwise the next
 independent piece, which is the global medicine catalogue schema (tables only, no data, since D3
 governs the source).
+
+---
+
+## Cycle 7: 20 December 2026, 10:20-10:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-007, Global medicine catalogue schema
+
+**Why this task.** D1 is still open, so the resolver and every tenant-scoped endpoint remain blocked.
+The catalogue is the one remaining piece the specification names that is genuinely global: section 4
+makes the central medicine catalogue platform-wide, so it needs no tenant context to build or to read.
+Tables only: the data source is owner decision D3, so no rows are created by any task.
+
+**Scope completed:** Two global tables. `medicine_category` with a unique name, and `medicine` with the
+attributes section 8 names for a product: brand name, active ingredient, manufacturer, strength,
+dosage form, barcode (unique when present) and an optional category. Indexes on brand name and active
+ingredient for the search that will come. No `tenant_id` and no Row-Level Security, deliberately: the
+catalogue is the same rows for every tenant, and a test asserts the absence of `tenant_id` so the
+catalogue cannot drift into tenant scope later.
+
+The schema is deliberately flat. The specification lists active ingredient, dosage form and strength as
+attributes of a product, so they are text attributes here rather than separate reference tables.
+Normalising them has search and comparison consequences that the owner has not been asked about, and
+the data-model document now records that reasoning.
+
+**Files changed:**
+
+| File                                                                | Purpose                                                                          |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                              | `MedicineCategory` and `Medicine`                                                |
+| `prisma/migrations/20261220082309_medicine_catalogue/migration.sql` | Tables, unique constraints, indexes, and a comment recording why there is no RLS |
+| `test/integration/catalogue.spec.ts`                                | Six tests pinning the global scope and the constraints                           |
+| `docs/data-model.md`                                                | Catalogue rows updated to the implemented shape, with the flat-model reasoning   |
+| `PROGRESS.md`                                                       | This entry                                                                       |
+
+**Acceptance criteria status:**
+
+| Criterion                           | Status | Evidence                                                            |
+| ----------------------------------- | ------ | ------------------------------------------------------------------- |
+| Section 8 product attributes stored | Met    | Integration test reads back all six attributes plus the category    |
+| Global scope, not tenant scope      | Met    | Test asserts no `tenant_id` column on either table                  |
+| Readable without tenant context     | Met    | Application role reads the row with no `app.tenant_id` set          |
+| Barcode uniqueness                  | Met    | Duplicate barcode rejected (P2002)                                  |
+| Category integrity                  | Met    | Duplicate name rejected; deleting a category in use refused (P2003) |
+| No data created                     | Met    | No seed, no fixture in the migration; D3 governs the source         |
+| Checks green                        | Met    | See below                                                           |
+| Exactly one commit                  | Met    | One commit on `main` for this task                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                                                         | Result                                                  |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `npx prisma validate`                                                                           | `The schema at prisma/schema.prisma is valid`           |
+| `npx prisma migrate dev --create-only --name medicine_catalogue`, then `npx prisma migrate dev` | Migration created and applied; client v6.19.3 generated |
+| `information_schema.columns` for `medicine`                                                     | Ten columns, no `tenant_id`                             |
+| `npx jest test/integration/catalogue.spec.ts`                                                   | 6 tests passed                                          |
+| `npm run test:integration`                                                                      | 6 suites, 27 tests passed                               |
+| `npm run test`                                                                                  | 5 suites, 17 tests passed                               |
+| `npm run format:check`                                                                          | `All matched files use Prettier code style!`            |
+| `npm run lint`                                                                                  | No findings, exit 0                                     |
+| `npm run typecheck`                                                                             | No errors, exit 0                                       |
+| `npm run build`                                                                                 | Exit 0                                                  |
+
+**Full-diff review result:** One migration, one test file, schema and the data-model document. No
+dependency, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D1 blocks everything that is not global.** After this task there is no further backend work that
+   does not need tenant context; the next task is the resolver, and it is waiting on a decision.
+2. **The catalogue is empty and stays empty** until D3 is decided. An endpoint that lists medicines
+   would return an empty page, which is why no endpoint was added.
+3. **The flat model is a choice, not the specification's words.** It is recorded as such in the
+   data-model document, with the normalisation question left to the owner if search or comparison
+   later demands it.
+
+**Next task:** T-008 is the tenant-context resolver, and it cannot start until D1 is decided. If D1 is
+still open at the next cycle, the cycle will report that and change nothing.
