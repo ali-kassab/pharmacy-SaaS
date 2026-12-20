@@ -49,6 +49,7 @@ model User {
   updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   memberships Membership[]
+  auditLogs   AuditLog[]
 
   @@map("user")
 }
@@ -65,6 +66,7 @@ model BusinessTenant {
   branches    Branch[]
   memberships Membership[]
   roles       Role[]
+  auditLogs   AuditLog[]
 
   @@map("business_tenant")
 }
@@ -81,6 +83,7 @@ model Branch {
 
   tenant             BusinessTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   membershipBranches MembershipBranch[]
+  auditLogs          AuditLog[]
 
   @@unique([tenantId, code])
   // Composite key target: lets child rows reference a branch together with its tenant,
@@ -172,4 +175,27 @@ model MembershipBranch {
 
   @@id([membershipId, branchId])
   @@map("membership_branch")
+}
+
+/// Append-only record of sensitive actions: who did what, in which tenant and branch, when,
+/// and to which entity (section 9). Never updated, never deleted; corrections are new rows.
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  branchId    String?  @map("branch_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String
+  entityType  String   @map("entity_type")
+  entityId    String   @map("entity_id")
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  // Composite reference: a branch in another tenant cannot be named here.
+  branch Branch?        @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  actor  User?          @relation(fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, entityType, entityId])
+  @@map("audit_log")
 }

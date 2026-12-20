@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { applicationRoleUrl, requireDatabaseUrl } from './support/app-role';
 
 /**
  * Proof that Row-Level Security actually isolates tenants.
@@ -12,12 +13,6 @@ import { randomUUID } from 'node:crypto';
  *   - the owner connection (DATABASE_URL), a superuser, which bypasses RLS and sets the fixtures up;
  *   - the application role (pharmacy_app), which the policies apply to.
  */
-function applicationRoleUrl(base: string): string {
-  const url = new URL(base);
-  url.username = 'pharmacy_app';
-  url.password = '';
-  return url.toString();
-}
 
 describe('row-level security (integration)', () => {
   let owner: PrismaClient;
@@ -38,10 +33,7 @@ describe('row-level security (integration)', () => {
   }
 
   beforeAll(async () => {
-    const databaseUrl = process.env.DATABASE_URL;
-    if (!databaseUrl) {
-      throw new Error('DATABASE_URL is required for the RLS integration tests');
-    }
+    const databaseUrl = requireDatabaseUrl();
 
     owner = new PrismaClient({ datasourceUrl: databaseUrl });
     app = new PrismaClient({ datasourceUrl: applicationRoleUrl(databaseUrl) });

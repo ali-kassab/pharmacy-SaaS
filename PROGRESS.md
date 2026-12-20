@@ -431,3 +431,86 @@ two documentation files and this log. No secret, no generated client, no depende
 **Next task:** T-005, the tenant-context resolver behind a `NON_PRODUCTION` guard, once D1 is decided.
 If D1 is decided as "defer tenant-scoped endpoints until authentication", the next task becomes the
 authentication groundwork instead.
+
+---
+
+## Cycle 5: 20 December 2026, 04:20-04:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-005, Append-only audit log
+
+**Why this task.** The tenant-context resolver is still blocked by owner decision D1. Section 9
+requires sensitive actions to be audited with actor, tenant, branch, timestamp, action and entity
+reference, and every business module that follows will write to this table, so it is the next piece
+that does not depend on D1. The audit entry takes its tenant and actor as arguments; it does not
+decide where they come from.
+
+**Scope completed:** An `audit_log` table with the section 9 fields, a composite foreign key so an
+audit row cannot name a branch of another tenant, two indexes for the reads it will get, Row-Level
+Security on the same contract as the other tenant tables, and an `AuditService` with a single
+`record()` method. The table is append-only in the database: the application role holds no UPDATE or
+DELETE grant on it, so a service bug cannot rewrite history.
+
+**Files changed:**
+
+| File                                                       | Purpose                                                           |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| `prisma/schema.prisma`                                     | `AuditLog` model and its back-relations                           |
+| `prisma/migrations/20261220022227_audit_log/migration.sql` | Table, indexes, composite FK, RLS policy, `REVOKE UPDATE, DELETE` |
+| `src/audit/audit.service.ts`                               | `record(entry)`; tenant and actor are arguments, not derived      |
+| `src/audit/audit.module.ts`                                | Module exporting the service                                      |
+| `src/app.module.ts`                                        | Registers `AuditModule`                                           |
+| `test/unit/audit.service.spec.ts`                          | Field mapping and null defaults                                   |
+| `test/integration/audit.spec.ts`                           | Five database-level tests                                         |
+| `test/integration/support/app-role.ts`                     | Shared helper for the restricted-role connection                  |
+| `test/integration/rls.spec.ts`                             | Uses the shared helper                                            |
+| `docs/data-model.md`                                       | Audit row marked as implemented                                   |
+| `PROGRESS.md`                                              | This entry                                                        |
+
+**Acceptance criteria status:**
+
+| Criterion                             | Status | Evidence                                                                         |
+| ------------------------------------- | ------ | -------------------------------------------------------------------------------- |
+| Section 9 fields present              | Met    | actor, tenant, branch, timestamp, action, entity type and id, metadata           |
+| Cross-tenant branch reference refused | Met    | Composite FK on `(branch_id, tenant_id)`; integration test expects the rejection |
+| Tenant isolation on the audit log     | Met    | RLS policy; test shows tenant B sees none of tenant A's rows                     |
+| Append-only                           | Met    | `REVOKE UPDATE, DELETE`; tests assert both are denied for the application role   |
+| Service writes and returns the id     | Met    | Unit tests, with and without the optional fields                                 |
+| No tenant-id source invented          | Met    | `tenantId` and `actorUserId` are arguments; no resolver exists                   |
+| Checks green                          | Met    | See below                                                                        |
+| Exactly one commit                    | Met    | One commit on `main` for this task                                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                                                | Result                                                                                  |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `npx prisma validate`                                                                  | `The schema at prisma/schema.prisma is valid`                                           |
+| `npx prisma migrate dev --create-only --name audit_log`, then `npx prisma migrate dev` | Migration created and applied; client v6.19.3 generated                                 |
+| `psql \d audit_log`                                                                    | Composite FK `(branch_id, tenant_id)`, three indexes, policy `tenant_isolation` present |
+| `npx jest test/integration/audit.spec.ts`                                              | 5 tests passed                                                                          |
+| `npm run test:integration`                                                             | 4 suites, 18 tests passed                                                               |
+| `npm run test`                                                                         | 4 suites, 13 tests passed                                                               |
+| `npm run format:check`                                                                 | `All matched files use Prettier code style!`                                            |
+| `npm run lint`                                                                         | No findings, exit 0                                                                     |
+| `npm run typecheck`                                                                    | No errors, exit 0                                                                       |
+| `npm run build`                                                                        | Exit 0                                                                                  |
+
+**Full-diff review result:** Migration SQL read after generation; the appended policy and revoke were
+reviewed against the T-004 pattern. No secret, no dependency change, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D1 still blocks the resolver**, and therefore any endpoint that would write an audit row through
+   a real request. The service is exercised directly by tests until then.
+2. **Nothing calls `AuditService` yet.** That is deliberate: no business module exists, and inventing
+   call sites would be scope the owner has not approved.
+3. **The table owner can still modify audit rows.** Append-only is enforced against the application
+   role, not against migrations or a superuser; that is the correct boundary but worth stating.
+
+**Next task:** T-006. If D1 is answered, the tenant-context resolver. If not, the next independent
+piece is the branch-scoped catalogue skeleton, which the data model already classifies.
