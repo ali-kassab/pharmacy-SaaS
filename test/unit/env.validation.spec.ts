@@ -4,6 +4,7 @@ const validEnv = {
   NODE_ENV: 'test',
   PORT: '3000',
   DATABASE_URL: 'postgresql://pharmacy@localhost:5432/pharmacy?schema=public',
+  APP_DATABASE_URL: 'postgresql://pharmacy_app@localhost:5432/pharmacy?schema=public',
 };
 
 describe('validateEnvironment', () => {
@@ -14,11 +15,15 @@ describe('validateEnvironment', () => {
       NODE_ENV: 'test',
       PORT: 3000,
       DATABASE_URL: 'postgresql://pharmacy@localhost:5432/pharmacy?schema=public',
+      APP_DATABASE_URL: 'postgresql://pharmacy_app@localhost:5432/pharmacy?schema=public',
     });
   });
 
   it('defaults NODE_ENV to development and PORT to 3000', () => {
-    const env = validateEnvironment({ DATABASE_URL: validEnv.DATABASE_URL });
+    const env = validateEnvironment({
+      DATABASE_URL: validEnv.DATABASE_URL,
+      APP_DATABASE_URL: validEnv.APP_DATABASE_URL,
+    });
 
     expect(env.NODE_ENV).toBe('development');
     expect(env.PORT).toBe(3000);
@@ -26,6 +31,12 @@ describe('validateEnvironment', () => {
 
   it('rejects a missing DATABASE_URL', () => {
     expect(() => validateEnvironment({ NODE_ENV: 'test' })).toThrow(/DATABASE_URL is required/);
+  });
+
+  it('rejects a missing APP_DATABASE_URL, because the application must not run as the owner', () => {
+    expect(() => validateEnvironment({ ...validEnv, APP_DATABASE_URL: '' })).toThrow(
+      /APP_DATABASE_URL is required/,
+    );
   });
 
   it('rejects a non-postgres DATABASE_URL', () => {

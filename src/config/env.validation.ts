@@ -11,10 +11,17 @@ export type NodeEnv = 'development' | 'test' | 'production';
 export interface Environment {
   NODE_ENV: NodeEnv;
   PORT: number;
+  /** Owner connection: migrations and maintenance only. */
   DATABASE_URL: string;
+  /** Runtime connection: the restricted role the RLS policies apply to. */
+  APP_DATABASE_URL: string;
 }
 
 const NODE_ENVS: readonly NodeEnv[] = ['development', 'test', 'production'];
+
+function isPostgresUrl(value: string): boolean {
+  return value.startsWith('postgres://') || value.startsWith('postgresql://');
+}
 
 export function validateEnvironment(raw: Record<string, unknown>): Environment {
   const problems: string[] = [];
@@ -35,8 +42,17 @@ export function validateEnvironment(raw: Record<string, unknown>): Environment {
   const databaseUrl = String(raw.DATABASE_URL ?? '').trim();
   if (databaseUrl === '') {
     problems.push('DATABASE_URL is required');
-  } else if (!/^postgres(ql)?:\/\//.test(databaseUrl)) {
+  } else if (!isPostgresUrl(databaseUrl)) {
     problems.push('DATABASE_URL must be a postgres:// or postgresql:// connection string');
+  }
+
+  const appDatabaseUrl = String(raw.APP_DATABASE_URL ?? '').trim();
+  if (appDatabaseUrl === '') {
+    problems.push(
+      'APP_DATABASE_URL is required: the application must connect as the restricted role, not as the database owner',
+    );
+  } else if (!isPostgresUrl(appDatabaseUrl)) {
+    problems.push('APP_DATABASE_URL must be a postgres:// or postgresql:// connection string');
   }
 
   if (problems.length > 0) {
@@ -47,5 +63,6 @@ export function validateEnvironment(raw: Record<string, unknown>): Environment {
     NODE_ENV: nodeEnv as NodeEnv,
     PORT: port,
     DATABASE_URL: databaseUrl,
+    APP_DATABASE_URL: appDatabaseUrl,
   };
 }

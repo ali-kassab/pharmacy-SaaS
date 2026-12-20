@@ -3,6 +3,8 @@ import { ConfigModule } from '@nestjs/config';
 import { configuration } from './config/configuration';
 import { validateEnvironment } from './config/env.validation';
 import { AuditModule } from './audit/audit.module';
+import { BranchesModule } from './branches/branches.module';
+import { TenantModule } from './tenant/tenant.module';
 import { CommonModule } from './common/common.module';
 import { RequestIdMiddleware } from './common/request-id.middleware';
 import { HealthModule } from './health/health.module';
@@ -20,6 +22,8 @@ import { PrismaModule } from './prisma/prisma.module';
     PrismaModule,
     CommonModule,
     AuditModule,
+    TenantModule,
+    BranchesModule,
     HealthModule,
   ],
 })

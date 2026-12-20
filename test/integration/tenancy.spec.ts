@@ -1,8 +1,6 @@
-import { INestApplication } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { AppModule } from '../../src/app.module';
-import { PrismaService } from '../../src/prisma/prisma.service';
+import { requireDatabaseUrl } from './support/app-role';
 
 /**
  * Integration test for the tenancy and identity core against a real PostgreSQL.
@@ -13,16 +11,15 @@ import { PrismaService } from '../../src/prisma/prisma.service';
  * claimed by these tests.
  */
 describe('tenancy and identity (integration)', () => {
-  let app: INestApplication;
-  let prisma: PrismaService;
+  let prisma: PrismaClient;
 
   const suffix = randomUUID().slice(0, 8);
   const ids: Record<string, string> = {};
 
   beforeAll(async () => {
-    app = await NestFactory.create(AppModule, { logger: false });
-    await app.init();
-    prisma = app.get(PrismaService);
+    // Fixtures are created through the owner connection: the application role is subject to RLS
+    // and cannot seed rows across tenants, which is the point of it.
+    prisma = new PrismaClient({ datasourceUrl: requireDatabaseUrl() });
 
     const tenantA = await prisma.businessTenant.create({
       data: { name: `Pharmacy A ${suffix}`, slug: `pharmacy-a-${suffix}` },
@@ -77,7 +74,7 @@ describe('tenancy and identity (integration)', () => {
     await prisma.businessTenant.deleteMany({ where: { id: tenants } });
     await prisma.user.deleteMany({ where: { id: ids.user } });
     await prisma.permission.deleteMany({ where: { id: ids.permission } });
-    await app.close();
+    await prisma.$disconnect();
   });
 
   it('creates two tenants, a branch each, and one user with a membership in both', async () => {

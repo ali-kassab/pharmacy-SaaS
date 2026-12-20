@@ -697,3 +697,110 @@ catalogue. One endpoint, `/health`.
 
 **What unblocks it:** D1, in any shape. The next task after that is the tenant-context resolver, and
 the first tenant-scoped endpoint follows it.
+
+---
+
+## Cycle 8: 20 December 2026, 20:00-20:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-008, Tenant context resolver (owner decision D1, Shape A)
+
+**The owner's decision, in his words:**
+
+> اعتمد Shape A.
+>
+> الـBackend هو المسؤول عن تحديد "app.tenant_id" من الـAuthenticated User Context بعد التحقق من عضوية
+> المستخدم في الصيدلية (Tenant Membership).
+>
+> الشروط:
+>
+> 1. ممنوع استخدام قيمة "tenant_id" القادمة من Frontend أو Request Body كمصدر موثوق.
+> 2. لو مفيش Tenant Context موثوق، الطلب يفشل بشكل واضح، وممنوع استخدام Default Tenant.
+> 3. لازم التحقق من صلاحية المستخدم للوصول إلى الصيدلية المحددة قبل تنفيذ أي عملية.
+> 4. اضبط "app.tenant_id" داخل نفس Database Transaction/Connection المستخدمة لتنفيذ الاستعلامات
+>    المحمية بواسطة PostgreSQL RLS، مع مراعاة Prisma Connection Pooling.
+> 5. اختبر عزل البيانات بين صيدتين، بما يشمل حالات غياب Tenant Context ومحاولات الوصول غير المصرح بها.
+>
+> نفّذ القرار مع الحفاظ على Modular Monolith والقرارات التقنية المعتمدة، ولا تغيّر أي قرار معماري آخر
+> دون الرجوع لي.
+
+**Scope completed:** A tenant context guard resolves the user from the authenticated context (a
+development header until real authentication exists) and the tenant as a client selection only, then
+checks an ACTIVE membership before anything else runs. The tenant is set with `set_config(..., true)`
+inside the same Prisma transaction that runs the query, transaction-local, so it cannot survive into
+the next request on a pooled connection. The first tenant-scoped endpoint, `GET /branches`, exists to
+prove the path end to end.
+
+The runtime database connection moved to the restricted role `pharmacy_app` (`APP_DATABASE_URL`),
+because a superuser bypasses Row-Level Security and would have made the policies decoration in
+production. Migrations and test fixtures keep the owner connection (`DATABASE_URL`). The application
+now refuses to start without `APP_DATABASE_URL`, rather than silently falling back to the owner.
+
+The application refuses to start when `NODE_ENV=production`, which is the Shape A guard: this build
+cannot be deployed by accident while tenant context comes from a development header.
+
+**Files changed:**
+
+| File                                                    | Purpose                                                        |
+| ------------------------------------------------------- | -------------------------------------------------------------- |
+| `src/tenant/tenant-context.ts`                          | Context type, the two headers, typed failures, UUID check      |
+| `src/tenant/tenant-context.guard.ts`                    | Resolves and authorises tenant context per request             |
+| `src/tenant/tenant-prisma.service.ts`                   | `run(tenantId, work)` inside one transaction; membership check |
+| `src/tenant/tenant.module.ts`                           | Wiring plus the production start-up refusal                    |
+| `src/branches/branches.controller.ts`                   | `GET /branches`, the first tenant-scoped read path             |
+| `src/branches/branches.module.ts`                       | Module                                                         |
+| `src/prisma/prisma.service.ts`                          | Connects with `APP_DATABASE_URL`                               |
+| `src/config/env.validation.ts`, `configuration.ts`      | `APP_DATABASE_URL` required and validated                      |
+| `src/app.module.ts`                                     | Registers the tenant and branches modules                      |
+| `test/unit/tenant-context.guard.spec.ts`                | Six guard tests, all the refusal paths                         |
+| `test/integration/tenant-context.spec.ts`               | Six acceptance tests, including concurrency                    |
+| `test/unit/env.validation.spec.ts`                      | `APP_DATABASE_URL` coverage                                    |
+| `test/integration/tenancy.spec.ts`                      | Fixtures moved to the owner connection                         |
+| `.env.example`, `.github/workflows/ci.yml`, `README.md` | The second connection and the header contract                  |
+| `PROGRESS.md`                                           | This entry                                                     |
+
+**Acceptance criteria, mapped to his conditions:**
+
+| Condition                                                                                     | Status | Evidence                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1. A `tenant_id` from the frontend or body is never a trusted source                          | Met    | The header is read as a selection and checked against membership; it is never used as authority. The query additionally filters on the resolved tenant       |
+| 2. No trusted context means the request fails; no default tenant                              | Met    | 401 with no user, 400 with no tenant selection, 403 with no membership. No fallback exists in the code                                                       |
+| 3. Membership is verified before any operation                                                | Met    | The guard runs before the controller; `hasActiveMembership` requires `status: ACTIVE`                                                                        |
+| 4. `app.tenant_id` set in the same transaction as the protected queries, with pooling in mind | Met    | `TenantPrismaService.run` uses `set_config(..., true)` inside `$transaction`; no connection-level path exists; concurrency test exercises pooled connections |
+| 5. Isolation tested between two pharmacies, including missing context and unauthorised access | Met    | Six integration tests: own tenant, foreign tenant, user with no membership, no user, no tenant, ten concurrent mixed requests                                |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 6 suites, 24 tests passed   |
+| `npm run test:integration` | 7 suites, 33 tests passed   |
+| `npm run typecheck`        | No errors                   |
+| `npm run lint`             | No findings                 |
+| `npm run format:check`     | All matched files formatted |
+| `npm run build`            | Exit 0                      |
+
+**Full-diff review result:** New tenant and branches modules, configuration and Prisma connection
+changes, two new test suites, one test refactor, and documentation. No dependency added, no schema
+change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **The development identity header is not authentication.** It is the Shape A stand-in and the
+   application refuses to start in production because of it. Real authentication remains a later task.
+2. **`GET /branches` is a proof path, not a designed endpoint.** Its response shape is deliberately
+   minimal and will be replaced when the branch module is specified.
+3. **The `user` table still has no Row-Level Security**, so the application role can read every user
+   row. That remains an authentication-task gap, unchanged by this task.
+4. **Two connection strings are now required.** A deployment that sets only `DATABASE_URL` will fail
+   to start rather than run as the owner, which is the intended behaviour but a change for whoever
+   deploys.
+
+**Next task:** T-009. With tenant context in place, the next tenant-scoped module can start: the
+tenant product and branch stock schema, or the branches module proper. Which one is chosen will be
+recorded at the start of the cycle.

@@ -29,6 +29,7 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://pharmacy@localhost:5432/pharmacy?schema=public
+      APP_DATABASE_URL: postgresql://pharmacy_app@localhost:5432/pharmacy?schema=public
 
     steps:
       - name: Check out the repository

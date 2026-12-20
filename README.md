@@ -78,6 +78,26 @@ the isolation, including under concurrent pooled connections.
 Nothing yet sets `app.tenant_id` at runtime: that is the tenant-context resolver, which is an open
 owner decision.
 
+## Tenant context
+
+Tenant-scoped endpoints require two headers:
+
+- `x-dev-user-id`: the authenticated user. This is a development stand-in until real authentication
+  exists, and the application refuses to start when `NODE_ENV=production`.
+- `x-tenant-id`: the pharmacy the client is asking for. It is a claim, never authority: the backend
+  checks an ACTIVE membership of that user in that tenant before anything runs.
+
+A missing user gives 401, a missing tenant selection gives 400, and a tenant the user is not a member
+of gives 403. There is no default tenant and no single-tenant mode. The tenant is set on the database
+session with `set_config(..., true)` inside the same transaction that runs the query, so it cannot
+leak into the next request on a pooled connection.
+
+```bash
+curl -s http://localhost:3000/branches \
+  -H 'x-dev-user-id: <user-uuid>' \
+  -H 'x-tenant-id: <tenant-uuid>'
+```
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.
