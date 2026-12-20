@@ -1,5 +1,5 @@
+import { Prisma, PrismaClient } from '@prisma/client';
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -16,6 +16,8 @@ export interface AuditEntry {
   metadata?: Prisma.InputJsonValue;
 }
 
+type AuditClient = Pick<PrismaClient, 'auditLog'> | Prisma.TransactionClient;
+
 /**
  * Writes append-only audit records (section 9): actor, tenant, branch when applicable,
  * timestamp, action and entity reference.
@@ -27,8 +29,14 @@ export interface AuditEntry {
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async record(entry: AuditEntry): Promise<{ id: string }> {
-    return this.prisma.auditLog.create({
+  /**
+   * Pass the transaction the business change is running in, so the change and its audit record
+   * commit together or not at all. Omitting it writes on the service connection.
+   */
+  async record(entry: AuditEntry, client?: AuditClient): Promise<{ id: string }> {
+    const target = client ?? this.prisma;
+
+    return target.auditLog.create({
       data: {
         tenantId: entry.tenantId,
         actorUserId: entry.actorUserId ?? null,

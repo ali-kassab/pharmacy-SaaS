@@ -804,3 +804,85 @@ change, no secret.
 **Next task:** T-009. With tenant context in place, the next tenant-scoped module can start: the
 tenant product and branch stock schema, or the branches module proper. Which one is chosen will be
 recorded at the start of the cycle.
+
+---
+
+## Cycle 9: 20 December 2026, 22:35-22:50 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-009, Branches module: create, list and read a branch
+
+**Why this task.** T-008 proved the tenant context path with a read-only endpoint. The branches module
+is the smallest real module that exercises the whole stack: guard, tenant-scoped transaction, RLS,
+validation, conflict handling and the audit log. It also sets the template every later module copies.
+
+**Scope completed:** `POST /branches`, `GET /branches` and `GET /branches/:id`. Creation validates the
+body, normalises the code, refuses a duplicate code per tenant with a 409, and writes an audit record
+in the same transaction as the branch. A branch of another tenant is reported as 404, not 403, so the
+API never confirms that an id belongs to someone else.
+
+Validation is hand-written in `src/branches/branches.dto.ts` rather than through Nest's usual
+`ValidationPipe` and `class-validator`. That is a deliberate consequence of section 15: a new
+dependency is a stop, and `class-validator` is not in the approved stack. It is worth the owner's
+attention, because every later module will repeat this until he approves the dependency.
+
+**Files changed:**
+
+| File                                  | Purpose                                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| `src/branches/branches.dto.ts`        | Hand-written body validation with every problem reported at once        |
+| `src/branches/branches.service.ts`    | List, get, create; duplicate mapping; audit in the same transaction     |
+| `src/branches/branches.controller.ts` | Three routes behind the tenant guard                                    |
+| `src/branches/branches.module.ts`     | Wires the service and the audit module                                  |
+| `src/audit/audit.service.ts`          | `record(entry, client?)` so an audit row joins the caller's transaction |
+| `test/unit/branches.dto.spec.ts`      | Five validation tests                                                   |
+| `test/unit/branches.service.spec.ts`  | Four service tests, including the conflict mapping                      |
+| `test/integration/branches.spec.ts`   | Eight tests through the real guard, RLS and database                    |
+| `README.md`                           | Endpoint table and the validation note                                  |
+| `PROGRESS.md`                         | This entry                                                              |
+
+**Acceptance criteria status:**
+
+| Criterion                               | Status | Evidence                                                                       |
+| --------------------------------------- | ------ | ------------------------------------------------------------------------------ |
+| Create a branch in the resolved tenant  | Met    | 201 with the created branch; integration test                                  |
+| List only the tenant's branches         | Met    | Each tenant's list is its own; test asserts an empty list for the other tenant |
+| Read one branch                         | Met    | 200 by id                                                                      |
+| Another tenant's branch is not readable | Met    | 404, not 403; test asserts the status                                          |
+| Duplicate code is a conflict, not a 500 | Met    | 409; unit and integration tests                                                |
+| Invalid body reports every problem      | Met    | 400 with a two-message array                                                   |
+| Creation is audited atomically          | Met    | Audit row written in the same transaction; integration test reads it back      |
+| Checks green                            | Met    | See below                                                                      |
+| Exactly one commit                      | Met    | One commit on `main` for this task                                             |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 8 suites, 33 tests passed   |
+| `npm run test:integration` | 8 suites, 41 tests passed   |
+| `npm run typecheck`        | No errors                   |
+| `npm run lint`             | No findings                 |
+| `npm run format:check`     | All matched files formatted |
+| `npm run build`            | Exit 0                      |
+
+**Full-diff review result:** New branches module files, one change to `AuditService`, three test files
+and documentation. No dependency added, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **No validation library.** Every later module repeats the hand-written pattern until the owner
+   approves `class-validator` and `class-transformer`. The pattern works but it is more code and more
+   places to get wrong.
+2. **Update and deactivate are not implemented.** `PATCH /branches/:id` and the status change are the
+   next slice; they need the same validation and audit treatment.
+3. **The response shape is `{ data: ... }`.** It is a convention of this module, recorded here rather
+   than in `docs/api-conventions.md`, which still says success shapes are per endpoint.
+
+**Next task:** T-010, `PATCH /branches/:id` with status changes and an audit record for each, or the
+tenant product and branch stock schema if the owner prefers to widen the data model first.

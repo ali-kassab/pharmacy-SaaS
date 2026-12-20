@@ -98,6 +98,19 @@ curl -s http://localhost:3000/branches \
   -H 'x-tenant-id: <tenant-uuid>'
 ```
 
+## Endpoints
+
+| Method | Path            | Notes                                                                      |
+| ------ | --------------- | -------------------------------------------------------------------------- |
+| GET    | `/health`       | Application and database status; no tenant context needed                  |
+| GET    | `/branches`     | Branches of the resolved tenant                                            |
+| GET    | `/branches/:id` | One branch; another tenant's branch is reported as 404                     |
+| POST   | `/branches`     | `{ name, code }`; code is unique per tenant and returns 409 on a duplicate |
+
+Branch creation writes an audit record in the same transaction as the branch itself. Request bodies
+are validated by hand rather than with `class-validator`, which is a dependency the owner has not
+approved; see `src/branches/branches.dto.ts`.
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.
