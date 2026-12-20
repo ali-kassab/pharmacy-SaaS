@@ -82,6 +82,11 @@ owner decision.
 
 `.github/workflows/ci.yml` runs install, Prisma client generation, formatting, lint, type-check, unit tests, integration tests (against a PostgreSQL service container) and the build on every push and pull request to `main`.
 
+## API conventions
+
+Every response carries an `X-Request-Id`, and every error uses one body shape, documented in
+`docs/api-conventions.md`. Both are wired globally, so a new endpoint inherits them.
+
 ## Data model
 
 `docs/data-model.md` classifies every entity as global, tenant-scoped or branch-scoped, and records the

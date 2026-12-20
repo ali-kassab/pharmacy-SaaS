@@ -514,3 +514,81 @@ reviewed against the T-004 pattern. No secret, no dependency change, no generate
 
 **Next task:** T-006. If D1 is answered, the tenant-context resolver. If not, the next independent
 piece is the branch-scoped catalogue skeleton, which the data model already classifies.
+
+---
+
+## Cycle 6: 20 December 2026, 07:20-07:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-006, Request id and error response conventions
+
+**Why this task.** D1 is still open, so the tenant-context resolver and every tenant-scoped endpoint
+remain blocked. This is the last piece of cross-cutting foundation that no endpoint can do without:
+one error shape and a request id, wired globally so every endpoint written afterwards inherits them
+instead of each inventing its own.
+
+**Scope completed:** A middleware that gives every request an id (reusing a well-formed `X-Request-Id`
+from the caller, generating one otherwise) and echoes it in the response header; a global exception
+filter that turns any failure, handled or not, into one JSON error body carrying the status, the
+status name, the message or messages, the path, the request id and a UTC timestamp; and the rule that
+a 5xx never carries the internal message or a stack, which go to the log tagged with the request id.
+
+**Files changed:**
+
+| File                                       | Purpose                                                               |
+| ------------------------------------------ | --------------------------------------------------------------------- |
+| `src/common/request-id.middleware.ts`      | Request id generation, propagation and response header                |
+| `src/common/api-exception.filter.ts`       | One error body for the whole API; 5xx details stay in the log         |
+| `src/common/common.module.ts`              | Registers the filter globally through `APP_FILTER`                    |
+| `src/app.module.ts`                        | Applies the middleware to every route                                 |
+| `test/unit/api-exception.filter.spec.ts`   | Four unit tests, including that a 500 leaks nothing                   |
+| `test/integration/api-conventions.spec.ts` | Three integration tests against the real application                  |
+| `docs/api-conventions.md`                  | The conventions, what they do not decide, and that they are revisable |
+| `README.md`                                | Points at the conventions document                                    |
+| `PROGRESS.md`                              | This entry                                                            |
+
+**Acceptance criteria status:**
+
+| Criterion                                                     | Status | Evidence                                                                    |
+| ------------------------------------------------------------- | ------ | --------------------------------------------------------------------------- |
+| Every response carries a request id                           | Met    | Integration tests: generated when absent, echoed when supplied              |
+| One error body for every failure                              | Met    | 404 through the filter in an integration test; unit tests for 400 and 500   |
+| Validation message arrays preserved                           | Met    | Unit test keeps the two validation strings as an array                      |
+| A 5xx never leaks internals                                   | Met    | Unit test asserts the generic sentence and that the secret string is absent |
+| Conventions documented as revisable, not as product decisions | Met    | `docs/api-conventions.md`, "Not decided here" section                       |
+| Checks green                                                  | Met    | See below                                                                   |
+| Exactly one commit                                            | Met    | One commit on `main` for this task                                          |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                                       |
+| -------------------------- | -------------------------------------------- |
+| `npm run test`             | 5 suites, 17 tests passed                    |
+| `npm run test:integration` | 5 suites, 21 tests passed                    |
+| `npm run format:check`     | `All matched files use Prettier code style!` |
+| `npm run lint`             | No findings, exit 0                          |
+| `npm run typecheck`        | No errors, exit 0                            |
+| `npm run build`            | Exit 0                                       |
+
+**Full-diff review result:** New `src/common/` files, two test files, two documents and one section in
+`README.md`; `app.module.ts` gains the middleware and the module. No dependency added, no schema
+change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D1 still blocks every tenant-scoped endpoint.** That is now the only structural blocker in the
+   backend.
+2. **No success-response or pagination convention exists yet.** Deliberately: there is no list endpoint,
+   and inventing one before the first module would be a decision ahead of its use.
+3. **The error filter catches everything**, including programmer errors, and converts them to a 500 with
+   a generic message. That is the intended behaviour, but it means a test that expects an exception to
+   propagate through HTTP will see the filtered body instead.
+
+**Next task:** T-007. D1 still decides the shape: the resolver if answered, otherwise the next
+independent piece, which is the global medicine catalogue schema (tables only, no data, since D3
+governs the source).
