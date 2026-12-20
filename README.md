@@ -106,6 +106,7 @@ curl -s http://localhost:3000/branches \
 | GET    | `/branches`     | Branches of the resolved tenant                                            |
 | GET    | `/branches/:id` | One branch; another tenant's branch is reported as 404                     |
 | POST   | `/branches`     | `{ name, code }`; code is unique per tenant and returns 409 on a duplicate |
+| PATCH  | `/branches/:id` | `{ name?, code?, status? }`; unknown fields refused, every change audited  |
 
 Branch creation writes an audit record in the same transaction as the branch itself. Request bodies
 are validated by hand rather than with `class-validator`, which is a dependency the owner has not

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseCreateBranch } from '../../src/branches/branches.dto';
+import { parseCreateBranch, parseUpdateBranch } from '../../src/branches/branches.dto';
 
 describe('parseCreateBranch', () => {
   it('trims the name and upper-cases the code', () => {
@@ -46,6 +46,43 @@ describe('parseCreateBranch', () => {
     } catch (error) {
       const response = (error as BadRequestException).getResponse() as { message: string[] };
       expect(response.message).toContain('code is required');
+    }
+  });
+});
+
+describe('parseUpdateBranch', () => {
+  it('accepts a single field', () => {
+    expect(parseUpdateBranch({ name: ' Renamed ' })).toEqual({ name: 'Renamed' });
+  });
+
+  it('normalises the code and accepts a status change', () => {
+    expect(parseUpdateBranch({ code: ' main-2 ', status: 'INACTIVE' })).toEqual({
+      code: 'MAIN-2',
+      status: 'INACTIVE',
+    });
+  });
+
+  it('refuses an empty body rather than silently doing nothing', () => {
+    expect(() => parseUpdateBranch({})).toThrow(BadRequestException);
+  });
+
+  it('refuses a field a branch does not have', () => {
+    try {
+      parseUpdateBranch({ name: 'Main', tenantId: 'another-tenant' });
+      throw new Error('expected a rejection');
+    } catch (error) {
+      const response = (error as BadRequestException).getResponse() as { message: string[] };
+      expect(response.message).toContain('tenantId is not a field of a branch');
+    }
+  });
+
+  it('refuses an unknown status', () => {
+    try {
+      parseUpdateBranch({ status: 'CLOSED' });
+      throw new Error('expected a rejection');
+    } catch (error) {
+      const response = (error as BadRequestException).getResponse() as { message: string[] };
+      expect(response.message).toContain('status must be one of ACTIVE, INACTIVE');
     }
   });
 });

@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantContext } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
-import { parseCreateBranch } from './branches.dto';
+import { parseCreateBranch, parseUpdateBranch } from './branches.dto';
 
 export interface BranchView {
   id: string;
@@ -84,6 +84,65 @@ export class BranchesService {
       );
 
       return branch;
+    });
+  }
+
+  /**
+   * A partial update. The audit record carries the fields that changed, before and after, so a
+   * later reader can see what happened without reconstructing it from two versions of the row.
+   */
+  async update(context: TenantContext, branchId: string, body: unknown): Promise<BranchView> {
+    const input = parseUpdateBranch(body);
+
+    return this.tenantPrisma.run(context.tenantId, async (tx) => {
+      const existing = await tx.branch.findFirst({
+        where: { id: branchId, tenantId: context.tenantId },
+        select: BRANCH_FIELDS,
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Branch not found');
+      }
+
+      let updated: BranchView;
+      try {
+        updated = await tx.branch.update({
+          where: { id: branchId },
+          data: {
+            ...(input.name === undefined ? {} : { name: input.name }),
+            ...(input.code === undefined ? {} : { code: input.code }),
+            ...(input.status === undefined ? {} : { status: input.status }),
+          },
+          select: BRANCH_FIELDS,
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new ConflictException(`A branch with code ${input.code} already exists`);
+        }
+        throw error;
+      }
+
+      const changes: Record<string, { from: string; to: string }> = {};
+      for (const field of ['name', 'code', 'status'] as const) {
+        if (existing[field] !== updated[field]) {
+          changes[field] = { from: existing[field], to: updated[field] };
+        }
+      }
+
+      await this.audit.record(
+        {
+          tenantId: context.tenantId,
+          actorUserId: context.userId,
+          branchId: updated.id,
+          action: 'branch.updated',
+          entityType: 'branch',
+          entityId: updated.id,
+          metadata: { changes },
+        },
+        tx,
+      );
+
+      return updated;
     });
   }
 }

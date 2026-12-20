@@ -886,3 +886,77 @@ and documentation. No dependency added, no schema change, no secret.
 
 **Next task:** T-010, `PATCH /branches/:id` with status changes and an audit record for each, or the
 tenant product and branch stock schema if the owner prefers to widen the data model first.
+
+---
+
+## Cycle 10: 21 December 2026, 01:36-01:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-010, Update a branch: rename, recode, activate or deactivate
+
+**Why this task.** T-009 left an open loop: branches could be created and read but never changed, and a
+module that cannot correct a mistake is not usable. It is also smaller than widening the data model,
+and it exercises the audit trail with a real change rather than a creation.
+
+**Scope completed:** `PATCH /branches/:id` accepting `name`, `code` and `status`. An unknown field is
+refused rather than ignored, because silently dropping a field the caller sent is how a rename quietly
+does nothing. An empty body is refused for the same reason. A duplicate code is a 409, a branch of
+another tenant is a 404, and the audit record carries the fields that changed with their before and
+after values, so a later reader does not have to reconstruct the change from two versions of the row.
+
+**Files changed:**
+
+| File                                  | Purpose                                                          |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| `src/branches/branches.dto.ts`        | `parseUpdateBranch`, with unknown-field and empty-body refusals  |
+| `src/branches/branches.service.ts`    | `update`, with the before/after audit record                     |
+| `src/branches/branches.controller.ts` | `PATCH /branches/:id`                                            |
+| `test/unit/branches.dto.spec.ts`      | Five update-validation tests                                     |
+| `test/unit/branches.service.spec.ts`  | Three update tests, including the conflict and the audit payload |
+| `test/integration/branches.spec.ts`   | Four update tests through the real guard, RLS and database       |
+| `README.md`                           | Endpoint table                                                   |
+| `PROGRESS.md`                         | This entry                                                       |
+
+**Acceptance criteria status:**
+
+| Criterion                                  | Status | Evidence                                                   |
+| ------------------------------------------ | ------ | ---------------------------------------------------------- |
+| Rename a branch                            | Met    | 200 with the new name; integration test                    |
+| Change status                              | Met    | 200 with `INACTIVE`; integration test                      |
+| Refuse an unknown field                    | Met    | 400 naming the field; unit and integration tests           |
+| Refuse an empty update                     | Met    | 400; unit test                                             |
+| Duplicate code on update                   | Met    | 409; unit test                                             |
+| Another tenant's branch cannot be updated  | Met    | 404, and the row is unchanged afterwards; integration test |
+| Every change audited with before and after | Met    | Audit row read back with `changes.name.from` and `to`      |
+| Checks green                               | Met    | See below                                                  |
+| Exactly one commit                         | Met    | One commit on `main` for this task                         |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 8 suites, 41 tests passed   |
+| `npm run test:integration` | 8 suites, 45 tests passed   |
+| `npm run typecheck`        | No errors                   |
+| `npm run lint`             | No findings                 |
+| `npm run format:check`     | All matched files formatted |
+| `npm run build`            | Exit 0                      |
+
+**Full-diff review result:** Two source files extended, one route added, three test files extended and
+the endpoint table. No dependency, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **Deactivation is a status flag, not a delete.** Branches referenced by future stock and sales must
+   never be removed, which is why there is no DELETE route and no plan to add one.
+2. **Validation is still hand-written**, as in T-009, until the owner approves a validation library.
+3. **No pagination on the list.** A pharmacy with a handful of branches does not need it; a platform
+   endpoint listing every tenant would, and that is a later decision.
+
+**Next task:** T-011, the tenant product and branch stock schema, which is what the POS and inventory
+modules need underneath and the largest remaining piece that needs no new decision.

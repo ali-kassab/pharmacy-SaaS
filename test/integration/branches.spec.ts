@@ -160,4 +160,70 @@ describe('branches module (integration)', () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toHaveLength(0);
   });
+
+  it('renames a branch and audits the change', async () => {
+    const list = await asA();
+    const id = list.body.data[0].id;
+
+    const response = await request(app.getHttpServer())
+      .patch(`/branches/${id}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ name: 'Downtown Cairo' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.name).toBe('Downtown Cairo');
+
+    const audit = await owner.auditLog.findMany({
+      where: { tenantId: tenantA, action: 'branch.updated' },
+    });
+    expect(audit).toHaveLength(1);
+    expect(audit[0].metadata).toMatchObject({
+      changes: { name: { from: 'Downtown', to: 'Downtown Cairo' } },
+    });
+  });
+
+  it('deactivates a branch', async () => {
+    const list = await asA();
+    const id = list.body.data[0].id;
+
+    const response = await request(app.getHttpServer())
+      .patch(`/branches/${id}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ status: 'INACTIVE' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.status).toBe('INACTIVE');
+  });
+
+  it('refuses an unknown field on update', async () => {
+    const list = await asA();
+    const id = list.body.data[0].id;
+
+    const response = await request(app.getHttpServer())
+      .patch(`/branches/${id}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ tenantId: tenantB });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('tenantId is not a field of a branch');
+  });
+
+  it('refuses to update a branch of another tenant', async () => {
+    const list = await asA();
+    const branchOfA = list.body.data[0].id;
+
+    const response = await request(app.getHttpServer())
+      .patch(`/branches/${branchOfA}`)
+      .set('x-dev-user-id', memberOfB)
+      .set('x-tenant-id', tenantB)
+      .send({ name: 'Hijacked' });
+
+    expect(response.status).toBe(404);
+
+    const stillThere = await owner.branch.findUniqueOrThrow({ where: { id: branchOfA } });
+    expect(stillThere.name).not.toBe('Hijacked');
+  });
 });

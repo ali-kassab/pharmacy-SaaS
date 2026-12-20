@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import { TenantContext } from '../tenant/tenant-context';
 import { BranchView, BranchesService } from './branches.service';
@@ -41,5 +51,14 @@ export class BranchesController {
     @Body() body: unknown,
   ): Promise<{ data: BranchView }> {
     return { data: await this.branches.create(this.context(request), body) };
+  }
+
+  @Patch(':id')
+  async update(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ data: BranchView }> {
+    return { data: await this.branches.update(this.context(request), id, body) };
   }
 }

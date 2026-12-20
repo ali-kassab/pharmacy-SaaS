@@ -74,4 +74,54 @@ describe('BranchesService', () => {
       expect.objectContaining({ where: { tenantId: CONTEXT.tenantId } }),
     );
   });
+
+  it('updates a branch and records what changed', async () => {
+    const existing = { id: 'branch-1', name: 'Main', code: 'MAIN', status: 'ACTIVE' };
+    const updated = { ...existing, name: 'Renamed' };
+    const tx = {
+      branch: {
+        findFirst: jest.fn().mockResolvedValue(existing),
+        update: jest.fn().mockResolvedValue(updated),
+      },
+    };
+    const auditRecord = jest.fn().mockResolvedValue({ id: 'audit-2' });
+    const service = serviceWith(tx, auditRecord);
+
+    const result = await service.update(CONTEXT, 'branch-1', { name: 'Renamed' });
+
+    expect(result).toEqual(updated);
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'branch.updated',
+        entityId: 'branch-1',
+        metadata: { changes: { name: { from: 'Main', to: 'Renamed' } } },
+      }),
+      tx,
+    );
+  });
+
+  it('refuses to update a branch of another tenant', async () => {
+    const tx = { branch: { findFirst: jest.fn().mockResolvedValue(null) } };
+    const service = serviceWith(tx);
+
+    await expect(service.update(CONTEXT, 'other-branch', { name: 'X' })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('turns a duplicate code on update into a conflict', async () => {
+    const tx = {
+      branch: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'branch-1', name: 'Main', code: 'MAIN', status: 'ACTIVE' }),
+        update: jest.fn().mockRejectedValue(uniqueViolation()),
+      },
+    };
+    const service = serviceWith(tx);
+
+    await expect(service.update(CONTEXT, 'branch-1', { code: 'OTHER' })).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+  });
 });
