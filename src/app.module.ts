@@ -4,6 +4,7 @@ import { configuration } from './config/configuration';
 import { validateEnvironment } from './config/env.validation';
 import { AuditModule } from './audit/audit.module';
 import { BranchesModule } from './branches/branches.module';
+import { ProductsModule } from './products/products.module';
 import { TenantModule } from './tenant/tenant.module';
 import { CommonModule } from './common/common.module';
 import { RequestIdMiddleware } from './common/request-id.middleware';
@@ -24,6 +25,7 @@ import { PrismaModule } from './prisma/prisma.module';
     AuditModule,
     TenantModule,
     BranchesModule,
+    ProductsModule,
     HealthModule,
   ],
 })

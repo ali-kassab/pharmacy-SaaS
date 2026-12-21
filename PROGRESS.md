@@ -1119,3 +1119,81 @@ data-model rows. No dependency, no secret, no generated client staged.
 **Next task:** T-013, the products module (create, list, update, with the branches pattern), or the
 stock service that moves quantities and writes movements. The products module is the smaller of the
 two and completes the pair the POS will read from.
+
+---
+
+## Cycle 13: 21 December 2026, 10:38-10:50 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-013, Products module: create, list, read and update a product
+
+**Why this task.** Products were a table with no way in. The POS needs to read them and a pharmacy
+needs to add and price them, so this completes the pair that the sales module will sit on.
+
+**Scope completed:** `POST /products`, `GET /products`, `GET /products/:id` and `PATCH /products/:id`,
+following the branches pattern exactly: guard, tenant-scoped transaction, RLS, audit in the same
+transaction, 404 for another tenant's row.
+
+Money is validated and returned as a string with four decimal places. That is deliberate: a float
+would lose the fourth decimal before the check ran, and section 9 forbids floating point for money.
+A price with five decimals is a 400, not a silently rounded number.
+
+On update, `null` is meaningful for `barcode` and `medicineId`: it clears the field, which is
+different from omitting it. Unknown fields are refused.
+
+**Files changed:**
+
+| File                                  | Purpose                                                         |
+| ------------------------------------- | --------------------------------------------------------------- |
+| `src/products/products.dto.ts`        | Create and update validation, including the price format        |
+| `src/products/products.service.ts`    | List, get, create, update; conflict translation; audit payloads |
+| `src/products/products.controller.ts` | Four routes behind the tenant guard                             |
+| `src/products/products.module.ts`     | Module                                                          |
+| `src/app.module.ts`                   | Registers it                                                    |
+| `test/unit/products.dto.spec.ts`      | Eleven validation tests                                         |
+| `test/unit/products.service.spec.ts`  | Seven service tests, including both conflict messages           |
+| `test/integration/products.spec.ts`   | Nine tests through the real guard, RLS and database             |
+| `README.md`                           | Endpoint table                                                  |
+| `PROGRESS.md`                         | This entry                                                      |
+
+**Acceptance criteria status:**
+
+| Criterion                                 | Status | Evidence                                                         |
+| ----------------------------------------- | ------ | ---------------------------------------------------------------- |
+| Create, list, read and update a product   | Met    | Integration tests for all four                                   |
+| Price exact to four decimals              | Met    | `27.35` returns as `27.3500`; a five-decimal price is refused    |
+| Duplicate name or barcode is a conflict   | Met    | 409, with the message naming which one                           |
+| Another tenant's product is not reachable | Met    | 404 on read; list is empty for the other tenant                  |
+| Changes audited with before and after     | Met    | Audit row read back with `sellPrice` from `27.3500` to `29.9900` |
+| Deactivation instead of deletion          | Met    | `isActive: false` accepted, row stays                            |
+| Checks green                              | Met    | See below                                                        |
+| Exactly one commit                        | Met    | One commit on `main` for this task                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                              | Result                     |
+| ---------------------------------------------------- | -------------------------- |
+| `npm run test`                                       | 10 suites, 59 tests passed |
+| `npm run test:integration`                           | 11 suites, 68 tests passed |
+| `npm run typecheck`, `lint`, `format:check`, `build` | All clean                  |
+
+**Full-diff review result:** Four new source files, three test files, the module registration and the
+endpoint table. No dependency, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **Validation is still hand-written.** This module added a third hand-written parser; the
+   class-validator question is still with the owner and every module repeats the cost until it is
+   answered.
+2. **No stock on the product view.** A product says nothing about how many are on hand; that belongs
+   to the stock service, which reads `stock_item` per branch.
+3. **No search or pagination.** A list endpoint over a full catalogue will need both; neither is
+   specified and neither was invented.
+
+**Next task:** T-014, the stock service: receive, adjust and transfer stock, writing an append-only
+movement for each change and keeping `stock_item` consistent with the log.
