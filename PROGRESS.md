@@ -1197,3 +1197,84 @@ endpoint table. No dependency, no schema change, no secret.
 
 **Next task:** T-014, the stock service: receive, adjust and transfer stock, writing an append-only
 movement for each change and keeping `stock_item` consistent with the log.
+
+---
+
+## Cycle 14: 21 December 2026, 13:39-13:55 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-014, Stock service: receive, adjust and list
+
+**Why this task.** The first piece with real business rules rather than CRUD. Stock is the number a
+pharmacy trusts, so it is the first place where a wrong implementation quietly costs money.
+
+**Scope completed:** `GET /branches/:branchId/stock`, `POST .../stock/receive` and
+`POST .../stock/adjust`. A receipt adds to the quantity, optionally creates or updates a batch with an
+expiry date, and writes a `RECEIPT` movement in the same transaction. An adjustment applies a signed
+delta with a reason of `ADJUSTMENT`, `DAMAGE` or `EXPIRY`, and is refused with a 409 if it would take
+the quantity below zero: clamping would silently invent stock that does not exist.
+
+Branch and product are both checked against the tenant inside the transaction, so a request cannot
+reach another pharmacy's branch or product even before RLS refuses it.
+
+Transfer between branches is deliberately not in this task. It touches two branches in one
+transaction and deserves its own cycle and its own tests.
+
+**Files changed:**
+
+| File                                    | Purpose                                                             |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| `src/stock/stock.dto.ts`                | Receive and adjust validation, including the quantity formats       |
+| `src/stock/stock.service.ts`            | List, receive, adjust; the negative-stock refusal; movements        |
+| `src/stock/stock.controller.ts`         | Three routes under the branch path                                  |
+| `src/stock/stock.module.ts`             | Module                                                              |
+| `src/app.module.ts`                     | Registers it                                                        |
+| `test/unit/stock.dto.spec.ts`           | Ten validation tests                                                |
+| `test/unit/stock.service.spec.ts`       | Seven service tests, including the refusal and the batch link       |
+| `test/integration/stock-module.spec.ts` | Nine tests, including reconciliation and both cross-tenant refusals |
+| `README.md`                             | Endpoint table                                                      |
+| `PROGRESS.md`                           | This entry                                                          |
+
+**Acceptance criteria status:**
+
+| Criterion                                         | Status | Evidence                                                                             |
+| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------ |
+| Receive stock and see the new quantity            | Met    | 12.500 received, then 2.5 more gives 15.000                                          |
+| Batches with expiry                               | Met    | Receipt with `batchNumber` and `expiryDate` creates the batch and links the movement |
+| Adjustment with a reason                          | Met    | `-1.5` with `EXPIRY` leaves 13.500 and writes the movement                           |
+| Stock never goes negative                         | Met    | 409 on `-100`, and the quantity is unchanged afterwards                              |
+| Quantity equals the sum of movements              | Met    | Reconciliation test: three movements sum exactly to the stored quantity              |
+| Another tenant's branch or product is unreachable | Met    | 404 for both                                                                         |
+| Tenant isolation on the list                      | Met    | Tenant B sees an empty list                                                          |
+| Checks green                                      | Met    | See below                                                                            |
+| Exactly one commit                                | Met    | One commit on `main` for this task                                                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                              | Result                     |
+| ---------------------------------------------------- | -------------------------- |
+| `npm run test`                                       | 12 suites, 76 tests passed |
+| `npm run test:integration`                           | 12 suites, 77 tests passed |
+| `npm run typecheck`, `lint`, `format:check`, `build` | All clean                  |
+
+**Full-diff review result:** Four new source files, three test files, module registration and the
+endpoint table. No dependency, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **No transfer between branches yet.** It is the next slice and it is the one that can leave two
+   branches inconsistent if it is wrong, so it gets its own cycle.
+2. **`stock_item` is a stored total, not a derived one.** The reconciliation test guards it, but any
+   future code path that writes `stock_item` without a movement would break the invariant.
+3. **No concurrency guard on simultaneous receipts.** Two requests at once both read the quantity and
+   add to it; the second could overwrite the first. Prisma's transaction is not serialisable by
+   default. This is a real risk for a busy branch and belongs to the task that adds POS sales, where
+   the same problem is much worse.
+
+**Next task:** T-015, transfer stock between two branches in one transaction, with both movements and
+no half-transfer possible.

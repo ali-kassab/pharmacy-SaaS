@@ -1,0 +1,221 @@
+import { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { AppModule } from '../../src/app.module';
+import { requireDatabaseUrl } from './support/app-role';
+
+/**
+ * Moving stock through the API: receipts, adjustments, the refusal that protects the quantity, and
+ * the reconciliation that matters most, that the stored quantity equals the sum of the movements.
+ */
+describe('stock module (integration)', () => {
+  let app: INestApplication;
+  let owner: PrismaClient;
+
+  const suffix = randomUUID().slice(0, 8);
+  let tenantA: string;
+  let tenantB: string;
+  let branchA: string;
+  let branchB: string;
+  let memberOfA: string;
+  let memberOfB: string;
+  let productA: string;
+
+  beforeAll(async () => {
+    owner = new PrismaClient({ datasourceUrl: requireDatabaseUrl() });
+
+    tenantA = (
+      await owner.businessTenant.create({
+        data: { name: `Stock mod A ${suffix}`, slug: `stock-mod-a-${suffix}` },
+      })
+    ).id;
+    tenantB = (
+      await owner.businessTenant.create({
+        data: { name: `Stock mod B ${suffix}`, slug: `stock-mod-b-${suffix}` },
+      })
+    ).id;
+    branchA = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Main', code: 'MAIN' } })
+    ).id;
+    branchB = (
+      await owner.branch.create({ data: { tenantId: tenantB, name: 'Main', code: 'MAIN' } })
+    ).id;
+    memberOfA = (
+      await owner.user.create({ data: { email: `stock-a-${suffix}@example.test`, fullName: 'A' } })
+    ).id;
+    memberOfB = (
+      await owner.user.create({ data: { email: `stock-b-${suffix}@example.test`, fullName: 'B' } })
+    ).id;
+    productA = (
+      await owner.product.create({
+        data: {
+          tenantId: tenantA,
+          name: `Stock mod product ${suffix}`,
+          unit: 'box',
+          sellPrice: '10.0000',
+        },
+      })
+    ).id;
+
+    await owner.membership.create({
+      data: { tenantId: tenantA, userId: memberOfA, status: 'ACTIVE' },
+    });
+    await owner.membership.create({
+      data: { tenantId: tenantB, userId: memberOfB, status: 'ACTIVE' },
+    });
+
+    app = await NestFactory.create(AppModule, { logger: false });
+    await app.init();
+  });
+
+  afterAll(async () => {
+    const tenants = { in: [tenantA, tenantB] };
+    await owner.stockMovement.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockBatch.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockItem.deleteMany({ where: { tenantId: tenants } });
+    await owner.product.deleteMany({ where: { tenantId: tenants } });
+    await owner.membership.deleteMany({ where: { tenantId: tenants } });
+    await owner.branch.deleteMany({ where: { tenantId: tenants } });
+    await owner.businessTenant.deleteMany({ where: { id: tenants } });
+    await owner.user.deleteMany({ where: { id: { in: [memberOfA, memberOfB] } } });
+    await app.close();
+    await owner.$disconnect();
+  });
+
+  function post(path: string) {
+    return request(app.getHttpServer())
+      .post(path)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+  }
+
+  it('receives stock and returns the new quantity', async () => {
+    const response = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '12.500',
+      batchNumber: 'B-1',
+      expiryDate: '2027-06-30',
+      referenceType: 'purchase_invoice',
+      referenceId: `PO-${suffix}`,
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data).toMatchObject({
+      productId: productA,
+      quantity: '12.500',
+      unit: 'box',
+    });
+  });
+
+  it('lists the branch stock', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(1);
+    expect(response.body.data[0]).toMatchObject({ productId: productA, quantity: '12.500' });
+  });
+
+  it('adds to an existing quantity on a second receipt', async () => {
+    const response = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '2.5',
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.quantity).toBe('15.000');
+  });
+
+  it('refuses an adjustment that would go below zero, and changes nothing', async () => {
+    const response = await post(`/branches/${branchA}/stock/adjust`).send({
+      productId: productA,
+      quantityDelta: '-100',
+      reason: 'DAMAGE',
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/below zero/i);
+
+    const item = await owner.stockItem.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, productId: productA },
+    });
+    expect(item.quantity.toString()).toBe('15');
+  });
+
+  it('applies an adjustment with its reason', async () => {
+    const response = await post(`/branches/${branchA}/stock/adjust`).send({
+      productId: productA,
+      quantityDelta: '-1.5',
+      reason: 'EXPIRY',
+      note: `expired batch ${suffix}`,
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.quantity).toBe('13.500');
+
+    const movement = await owner.stockMovement.findFirstOrThrow({
+      where: { tenantId: tenantA, reason: 'EXPIRY' },
+    });
+    expect(movement.quantityDelta.toString()).toBe('-1.5');
+  });
+
+  it('keeps the stored quantity equal to the sum of the movements', async () => {
+    const item = await owner.stockItem.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, productId: productA },
+    });
+    const movements = await owner.stockMovement.findMany({
+      where: { tenantId: tenantA, branchId: branchA, productId: productA },
+    });
+
+    const sum = movements.reduce(
+      (total, movement) => total.plus(movement.quantityDelta),
+      new Prisma.Decimal(0),
+    );
+
+    expect(sum.toFixed(3)).toBe(item.quantity.toFixed(3));
+    expect(movements).toHaveLength(3);
+  });
+
+  it('refuses a branch of another tenant', async () => {
+    const response = await post(`/branches/${branchB}/stock/receive`).send({
+      productId: productA,
+      quantity: '1',
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  it('refuses a product of another tenant', async () => {
+    const foreignProduct = await owner.product.create({
+      data: {
+        tenantId: tenantB,
+        name: `Foreign product ${suffix}`,
+        unit: 'box',
+        sellPrice: '1.0000',
+      },
+    });
+
+    const response = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: foreignProduct.id,
+      quantity: '1',
+    });
+
+    expect(response.status).toBe(404);
+
+    await owner.product.delete({ where: { id: foreignProduct.id } });
+  });
+
+  it('shows tenant B nothing of tenant A stock', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/branches/${branchB}/stock`)
+      .set('x-dev-user-id', memberOfB)
+      .set('x-tenant-id', tenantB);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(0);
+  });
+});
