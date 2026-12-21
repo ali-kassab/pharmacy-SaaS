@@ -1,7 +1,18 @@
-import { Body, Controller, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { TenantContext } from '../tenant/tenant-context';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { SaleView, SalesService } from './sales.service';
+import { SaleSummaryView, SaleView, SalesService } from './sales.service';
 
 /** Sales at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/sales')
@@ -15,6 +26,27 @@ export class SalesController {
       throw new Error('Tenant context missing after the guard');
     }
     return context;
+  }
+
+  @Get()
+  async list(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: SaleSummaryView[] }> {
+    return { data: await this.sales.list(this.context(request).tenantId, branchId, query) };
+  }
+
+  @Get(':id')
+  async get(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+  ): Promise<{ data: SaleView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    return { data: await this.sales.get(this.context(request).tenantId, branchId, id) };
   }
 
   @Post()

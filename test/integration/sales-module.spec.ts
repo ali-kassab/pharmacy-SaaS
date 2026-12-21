@@ -129,6 +129,13 @@ describe('sales module (integration)', () => {
     return owner.sale.count({ where: { tenantId: tenantA } });
   }
 
+  function read(path: string, tenantId = tenantA, userId = memberOfA) {
+    return request(app.getHttpServer())
+      .get(path)
+      .set('x-dev-user-id', userId)
+      .set('x-tenant-id', tenantId);
+  }
+
   it('sells from stock and prices the line from the product', async () => {
     await receive(panadol, '10.000');
 
@@ -301,5 +308,86 @@ describe('sales module (integration)', () => {
 
     expect(sale.createdBy).toBe(memberOfA);
     expect(sale.total).toBeInstanceOf(Prisma.Decimal);
+  });
+
+  it('lists the branch sales newest first with their line counts', async () => {
+    const response = await read(`/branches/${branchA}/sales`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveLength(await salesCount());
+
+    const created = response.body.data.map((sale: { createdAt: string }) =>
+      new Date(sale.createdAt).getTime(),
+    );
+    expect(created).toEqual([...created].sort((left, right) => right - left));
+    expect(response.body.data[0]).toMatchObject({ branchId: branchA, status: 'COMPLETED' });
+    expect(response.body.data[0].lineCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reads a plain date as the Cairo day, not the UTC day', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA },
+      orderBy: { createdAt: 'asc' },
+    });
+    // 22:30 UTC on the 21st is 00:30 on the 22nd in Cairo, so this sale belongs to the 22nd.
+    await owner.sale.update({
+      where: { id: sale.id },
+      data: { createdAt: new Date('2026-12-21T22:30:00.000Z') },
+    });
+
+    const onTheTwentySecond = await read(
+      `/branches/${branchA}/sales?from=2026-12-22&to=2026-12-22`,
+    );
+    expect(onTheTwentySecond.status).toBe(200);
+    expect(onTheTwentySecond.body.data.map((row: { id: string }) => row.id)).toContain(sale.id);
+
+    const onTheTwentyFirst = await read(`/branches/${branchA}/sales?from=2026-12-21&to=2026-12-21`);
+    expect(onTheTwentyFirst.status).toBe(200);
+    expect(onTheTwentyFirst.body.data).toHaveLength(0);
+  });
+
+  it('honours the limit and refuses a window that runs backwards', async () => {
+    const limited = await read(`/branches/${branchA}/sales?limit=1`);
+    expect(limited.status).toBe(200);
+    expect(limited.body.data).toHaveLength(1);
+
+    const backwards = await read(`/branches/${branchA}/sales?from=2026-12-22&to=2026-12-21`);
+    expect(backwards.status).toBe(400);
+    expect(backwards.body.message).toContain('from must not be later than to');
+  });
+
+  it('returns one sale with its lines', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, total: new Prisma.Decimal('54.70') },
+    });
+
+    const response = await read(`/branches/${branchA}/sales/${sale.id}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({ id: sale.id, total: '54.70' });
+    expect(response.body.data.lines).toHaveLength(1);
+    expect(response.body.data.lines[0]).toMatchObject({
+      productId: panadol,
+      productName: `Panadol ${suffix}`,
+      unitPrice: '27.3500',
+      lineTotal: '54.70',
+    });
+  });
+
+  it('answers 404 for a sale that does not exist and 400 for an id that is not a UUID', async () => {
+    const missing = await read(`/branches/${branchA}/sales/${randomUUID()}`);
+    expect(missing.status).toBe(404);
+    expect(missing.body.message).toMatch(/Sale not found/);
+
+    const malformed = await read(`/branches/${branchA}/sales/not-a-uuid`);
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.message).toContain('id must be a UUID');
+  });
+
+  it('keeps another pharmacy from reading these sales', async () => {
+    const sale = await owner.sale.findFirstOrThrow({ where: { tenantId: tenantA } });
+
+    const response = await read(`/branches/${branchA}/sales/${sale.id}`, tenantB, memberOfB);
+    expect(response.status).toBe(404);
   });
 });

@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseListSalesQuery } from './sales-query.dto';
 import { parseCreateSale } from './sales.dto';
 
 export interface SaleLineView {
@@ -11,6 +12,17 @@ export interface SaleLineView {
   unitPrice: string;
   discount: string;
   lineTotal: string;
+}
+
+export interface SaleSummaryView {
+  id: string;
+  branchId: string;
+  status: string;
+  subtotal: string;
+  discountTotal: string;
+  total: string;
+  createdAt: Date;
+  lineCount: number;
 }
 
 export interface SaleView {
@@ -48,6 +60,108 @@ export class SalesService {
     private readonly audit: AuditService,
   ) {}
 
+  /**
+   * Sales of one branch, newest first, with an optional window.
+   *
+   * The window is read by parseListSalesQuery, which turns a plain date into the whole Cairo day,
+   * because a till's "today" is a local day and the database stores UTC.
+   */
+  async list(tenantId: string, branchId: string, query: unknown): Promise<SaleSummaryView[]> {
+    const { from, until, limit } = parseListSalesQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const rows = await tx.sale.findMany({
+        where: { tenantId, branchId, ...(from || until ? { createdAt } : {}) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          branchId: true,
+          status: true,
+          subtotal: true,
+          discountTotal: true,
+          total: true,
+          createdAt: true,
+          _count: { select: { lines: true } },
+        },
+      });
+
+      return rows.map((row) => ({
+        id: row.id,
+        branchId: row.branchId,
+        status: row.status,
+        subtotal: row.subtotal.toFixed(2),
+        discountTotal: row.discountTotal.toFixed(2),
+        total: row.total.toFixed(2),
+        createdAt: row.createdAt,
+        lineCount: row._count.lines,
+      }));
+    });
+  }
+
+  /** One sale with its lines, for a reprint or a return to read. */
+  async get(tenantId: string, branchId: string, saleId: string): Promise<SaleView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const sale = await tx.sale.findFirst({
+        where: { id: saleId, tenantId, branchId },
+        select: {
+          id: true,
+          branchId: true,
+          status: true,
+          subtotal: true,
+          discountTotal: true,
+          total: true,
+          createdAt: true,
+          lines: {
+            orderBy: { id: 'asc' },
+            select: {
+              productId: true,
+              quantity: true,
+              unitPrice: true,
+              discount: true,
+              lineTotal: true,
+              product: { select: { name: true } },
+            },
+          },
+        },
+      });
+
+      if (!sale) {
+        throw new NotFoundException('Sale not found');
+      }
+
+      return {
+        id: sale.id,
+        branchId: sale.branchId,
+        status: sale.status,
+        subtotal: sale.subtotal.toFixed(2),
+        discountTotal: sale.discountTotal.toFixed(2),
+        total: sale.total.toFixed(2),
+        createdAt: sale.createdAt,
+        lines: sale.lines.map((line) => ({
+          productId: line.productId,
+          productName: line.product.name,
+          quantity: line.quantity.toFixed(3),
+          unitPrice: line.unitPrice.toFixed(4),
+          discount: line.discount.toFixed(2),
+          lineTotal: line.lineTotal.toFixed(2),
+        })),
+      };
+    });
+  }
+
   async create(
     tenantId: string,
     actorUserId: string,
@@ -57,13 +171,7 @@ export class SalesService {
     const input = parseCreateSale(body);
 
     return this.tenantPrisma.run(tenantId, async (tx) => {
-      const branch = await tx.branch.findFirst({
-        where: { id: branchId, tenantId },
-        select: { id: true },
-      });
-      if (!branch) {
-        throw new NotFoundException('Branch not found');
-      }
+      await this.assertBranch(tx, tenantId, branchId);
 
       const productIds = input.lines.map((line) => line.productId);
       const products = await tx.product.findMany({
@@ -212,5 +320,19 @@ export class SalesService {
         })),
       };
     });
+  }
+
+  private async assertBranch(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+  ): Promise<void> {
+    const branch = await tx.branch.findFirst({
+      where: { id: branchId, tenantId },
+      select: { id: true },
+    });
+    if (!branch) {
+      throw new NotFoundException('Branch not found');
+    }
   }
 }

@@ -1,8 +1,8 @@
 # API conventions
 
-Two cross-cutting conventions every endpoint inherits. They are engineering conventions set by the
-implementation, not product requirements: the specification says REST only and says nothing about
-error bodies or request ids. If the owner wants a different shape, it changes here and in one filter.
+Three cross-cutting conventions every endpoint inherits. They are engineering conventions set by the
+implementation, not product requirements: the specification says REST only, and says nothing about
+error bodies, request ids or date windows. If the owner wants a different shape, it changes here and in one filter.
 
 ## Request id
 
@@ -34,6 +34,22 @@ Every error response, from a validation failure to a 404 to an unhandled excepti
 - `requestId` is the id above, or `null` if the middleware did not run.
 - `timestamp` is ISO 8601 in UTC.
 
+## Date windows in list endpoints
+
+A list endpoint that takes a time window accepts `from` and `to` in two forms:
+
+- A plain date, `2026-12-21`. It means the whole day **in the display timezone** recorded in
+  `docs/data-model.md` (`Africa/Cairo`), not the UTC day. A sale at 00:30 in Cairo belongs to that
+  day, and its stored UTC timestamp is 22:30 on the day before.
+- An ISO 8601 timestamp with an offset, `2026-12-21T09:00:00+02:00`. It is taken exactly. A timestamp
+  with no offset is refused, because the zone it means would be a guess.
+
+`from` is inclusive and `to` includes the whole unit named: the whole day for a date, the instant
+itself for a timestamp. The two forms can be mixed. A window that runs backwards is a `400`.
+
+Why: the pharmacy reads its books in local days, and the database stores UTC. Doing the conversion in
+one place, with tests, keeps every future report from re-inventing it.
+
 ## What a 5xx never contains
 
 An internal failure returns `"message": "Internal server error"` and nothing else about the cause. The
@@ -43,6 +59,7 @@ connection string or an internal path never reaches a client.
 ## Not decided here
 
 - **Success response shapes** are per endpoint and are set with the endpoint, not globally.
-- **Pagination, filtering and sorting** conventions are not defined yet, because no list endpoint exists.
+- **Pagination, sorting and general filtering** are not defined yet. The sales list takes a date window
+  and a `limit`; a cursor for paging older records is not designed.
 - **API versioning** is not introduced: the specification does not ask for it, and adding a prefix now
   would be a decision the owner has not made.

@@ -36,6 +36,8 @@ function baseTx(overrides: Record<string, unknown> = {}) {
         status: 'COMPLETED',
         createdAt: new Date('2026-12-21T12:00:00Z'),
       }),
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
     saleLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     stockItem: {
@@ -249,5 +251,124 @@ describe('SalesService', () => {
     await expect(
       service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '1' }] }),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  describe('list', () => {
+    it('returns the newest sales with their line counts', async () => {
+      const tx = baseTx({
+        sale: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'sale-2',
+              branchId: BRANCH,
+              status: 'COMPLETED',
+              subtotal: new Prisma.Decimal('30.68'),
+              discountTotal: new Prisma.Decimal('2.35'),
+              total: new Prisma.Decimal('28.33'),
+              createdAt: new Date('2026-12-21T18:00:00Z'),
+              _count: { lines: 2 },
+            },
+          ]),
+          create: jest.fn(),
+          findFirst: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const sales = await service.list(TENANT, BRANCH, {});
+
+      expect(sales).toEqual([
+        {
+          id: 'sale-2',
+          branchId: BRANCH,
+          status: 'COMPLETED',
+          subtotal: '30.68',
+          discountTotal: '2.35',
+          total: '28.33',
+          createdAt: new Date('2026-12-21T18:00:00Z'),
+          lineCount: 2,
+        },
+      ]);
+      expect(tx.sale.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ orderBy: { createdAt: 'desc' }, take: 50 }),
+      );
+    });
+
+    it('filters by the Cairo day the caller named', async () => {
+      const tx = baseTx();
+      const { service } = serviceWith(tx);
+
+      await service.list(TENANT, BRANCH, { from: '2026-12-21', to: '2026-12-21' });
+
+      const args = (tx.sale.findMany as jest.Mock).mock.calls[0][0];
+      expect(args.where.createdAt.gte.toISOString()).toBe('2026-12-20T22:00:00.000Z');
+      expect(args.where.createdAt.lt.toISOString()).toBe('2026-12-21T22:00:00.000Z');
+    });
+
+    it('does not filter when no window is given', async () => {
+      const tx = baseTx();
+      const { service } = serviceWith(tx);
+
+      await service.list(TENANT, BRANCH, {});
+
+      const args = (tx.sale.findMany as jest.Mock).mock.calls[0][0];
+      expect(args.where).toEqual({ tenantId: TENANT, branchId: BRANCH });
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const { service } = serviceWith(tx);
+
+      await expect(service.list(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('get', () => {
+    it('returns one sale with its lines and product names', async () => {
+      const tx = baseTx({
+        sale: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sale-2',
+            branchId: BRANCH,
+            status: 'COMPLETED',
+            subtotal: new Prisma.Decimal('54.70'),
+            discountTotal: new Prisma.Decimal('0'),
+            total: new Prisma.Decimal('54.70'),
+            createdAt: new Date('2026-12-21T18:00:00Z'),
+            lines: [
+              {
+                productId: PRODUCT,
+                quantity: new Prisma.Decimal('2'),
+                unitPrice: new Prisma.Decimal('27.35'),
+                discount: new Prisma.Decimal('0'),
+                lineTotal: new Prisma.Decimal('54.70'),
+                product: { name: 'Panadol' },
+              },
+            ],
+          }),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const sale = await service.get(TENANT, BRANCH, 'sale-2');
+
+      expect(sale.total).toBe('54.70');
+      expect(sale.lines[0]).toEqual({
+        productId: PRODUCT,
+        productName: 'Panadol',
+        quantity: '2.000',
+        unitPrice: '27.3500',
+        discount: '0.00',
+        lineTotal: '54.70',
+      });
+    });
+
+    it('refuses a sale that is not in this branch', async () => {
+      const { service } = serviceWith(baseTx());
+
+      await expect(service.get(TENANT, BRANCH, 'sale-9')).rejects.toThrow(NotFoundException);
+    });
   });
 });

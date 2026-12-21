@@ -1525,3 +1525,93 @@ entry. No dependency, no migration, no schema change, no secret, no generated cl
 **Next task:** T-018, reading sales back: `GET /branches/:branchId/sales` with a date range and
 `GET /branches/:branchId/sales/:id` with its lines, so a sale can be found and reprinted. It needs no
 open decision, and it is what a report or a return will read.
+
+## Cycle 18: 22 December 2026, 01:42-02:00 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-018, reading sales back
+
+**Why this task.** A sale could be written but never read. A till needs to find a sale to reprint it, and
+every later report and return reads the same two endpoints, so the shape of the read is worth settling
+before more of them exist.
+
+**Scope completed:** `GET /branches/:branchId/sales` and `GET /branches/:branchId/sales/:id`.
+
+The list returns the branch sales newest first with subtotal, discount total, total, status, time and
+line count, bounded by `limit` (default 50, maximum 200) and an optional window. The detail returns one
+sale with its lines, each carrying the product name and the price copied at the time of sale, so a
+reprint shows what the customer paid rather than today's price. A sale from another branch or another
+pharmacy is a `404`, and an id that is not a UUID is a `400`.
+
+The window is the part worth reading twice. `docs/data-model.md` records the display timezone as
+`Africa/Cairo`, and a pharmacy reads its books in local days. So a plain date in `from` or `to` means
+the whole Cairo day, not the UTC day: a sale at 00:30 in Cairo is stored as 22:30 UTC on the day before,
+and an integration test pins exactly that case. A full ISO timestamp with an offset is taken exactly,
+and a timestamp with no offset is refused rather than assumed. Egypt moves between UTC+2 and UTC+3, so
+the offset is read from the runtime timezone database at the instant in question, not hard-coded. The
+rule is written down in `docs/api-conventions.md` so the next list endpoint does not invent its own.
+
+**Files changed:**
+
+| File                                    | Purpose                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| `src/common/zoned-time.ts`              | Local day boundaries in a named timezone, DST-safe            |
+| `src/sales/sales-query.dto.ts`          | Reads and validates `from`, `to` and `limit`                  |
+| `src/sales/sales.service.ts`            | `list` and `get`, plus the branch check shared with `create`  |
+| `src/sales/sales.controller.ts`         | The two read routes, with a UUID check on the id              |
+| `test/unit/zoned-time.spec.ts`          | Six tests: winter and summer offsets, month and year rollover |
+| `test/unit/sales-query.dto.spec.ts`     | Ten tests: the Cairo day, exact instants, refusals, limits    |
+| `test/unit/sales.service.spec.ts`       | Six more tests for the list and the detail                    |
+| `test/integration/sales-module.spec.ts` | Six more tests over HTTP, including the local-day boundary    |
+| `docs/api-conventions.md`               | The date window convention                                    |
+| `PROGRESS.md`                           | This entry                                                    |
+
+**Acceptance criteria status:**
+
+| Criterion                                     | Status | Evidence                                                             |
+| --------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| Sales can be listed for a branch              | Met    | `200` with the branch sales, newest first                            |
+| The list is bounded                           | Met    | `limit` defaults to 50, refuses 0 and 201                            |
+| A plain date means the Cairo day              | Met    | Sale at 22:30 UTC on the 21st is in the 22nd window and not the 21st |
+| A timestamp is taken exactly                  | Met    | `+02:00` input read as the instant it names                          |
+| A timestamp with no offset is refused         | Met    | `400` with the reason                                                |
+| One sale can be read with its lines           | Met    | Lines carry the product name and the price of the time               |
+| Another branch or pharmacy cannot read a sale | Met    | `404` for another tenant's sale                                      |
+| A malformed id is a validation error          | Met    | `400` for a non-UUID                                                 |
+| Checks green                                  | Met    | See below                                                            |
+| Exactly one commit                            | Met    | One commit on `main` for this task                                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 16 suites, 128 tests passed |
+| `npm run test:integration` | 14 suites, 106 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two new source files, two extended, four test files, one doc and this
+entry. No dependency, no migration, no schema change, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D2 is still the only thing missing from a printable sale.** The read now returns everything an
+   invoice shows except its number.
+2. **No cursor paging.** The list stops at 200 sales. A pharmacy doing a few hundred sales a day will
+   reach that on a wide window, so paging is needed before the reports screens.
+3. **The display timezone is a constant in the code, not a tenant setting.** A pharmacy outside Egypt
+   would read the wrong day. Section 3 of the specification requires a documented timezone policy, not
+   a per-tenant one, so this follows the document; it becomes a decision the day a second country
+   appears.
+4. **Payments, returns and voiding still do not exist**, as recorded in cycle 17.
+
+**Next task:** T-019, a branch sales summary: `GET /branches/:branchId/sales/summary` returning count,
+gross, discounts and net for a window, which is the first half of the dashboard's sales figure and uses
+the same window rule. It needs no open decision.
