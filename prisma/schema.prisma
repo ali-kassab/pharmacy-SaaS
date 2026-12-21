@@ -85,6 +85,9 @@ model Branch {
   tenant             BusinessTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   membershipBranches MembershipBranch[]
   auditLogs          AuditLog[]
+  stockItems         StockItem[]
+  stockBatches       StockBatch[]
+  stockMovements     StockMovement[]
 
   @@unique([tenantId, code])
   // Composite key target: lets child rows reference a branch together with its tenant,
@@ -263,5 +266,79 @@ model Product {
   @@unique([tenantId, barcode])
   // Composite key target, so a child row can reference a product together with its tenant.
   @@unique([id, tenantId])
+  stockItems    StockItem[]
+  stockBatches  StockBatch[]
+  stockMovements StockMovement[]
   @@map("product")
+}
+
+enum StockMovementReason {
+  RECEIPT
+  SALE
+  RETURN
+  ADJUSTMENT
+  TRANSFER_IN
+  TRANSFER_OUT
+  DAMAGE
+  EXPIRY
+}
+
+/// Current quantity of one product at one branch. Branch-scoped.
+model StockItem {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  quantity  Decimal  @db.Decimal(14, 3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch  Branch  @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product Product @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@unique([branchId, productId])
+  @@map("stock_item")
+}
+
+/// A batch of one product at one branch, with its expiry date. Branch-scoped.
+model StockBatch {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  batchNumber String    @map("batch_number")
+  expiryDate  DateTime? @map("expiry_date") @db.Date
+  quantity    Decimal   @db.Decimal(14, 3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch   Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product  Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  movements StockMovement[]
+
+  @@unique([branchId, productId, batchNumber])
+  @@map("stock_batch")
+}
+
+/// Every change of quantity, with its reason and what caused it. Append-only.
+model StockMovement {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @map("tenant_id") @db.Uuid
+  branchId      String              @map("branch_id") @db.Uuid
+  productId     String              @map("product_id") @db.Uuid
+  batchId       String?             @map("batch_id") @db.Uuid
+  quantityDelta Decimal             @map("quantity_delta") @db.Decimal(14, 3)
+  reason        StockMovementReason
+  referenceType String?             @map("reference_type")
+  referenceId   String?             @map("reference_id")
+  createdBy     String?             @map("created_by") @db.Uuid
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch  Branch      @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product Product     @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  batch   StockBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@index([branchId, productId, createdAt])
+  @@map("stock_movement")
 }

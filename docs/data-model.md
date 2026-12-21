@@ -62,13 +62,13 @@ Rules that follow from section 4 and apply to every table below:
 
 Stock is physical, so it lives at a branch.
 
-| Entity                                | Scope                                            | Notes                                                                                                                    |
-| ------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `StockItem`                           | Branch                                           | Current quantity of a product at a branch.                                                                               |
-| `StockBatch`                          | Branch                                           | Batch number and expiry date for a quantity of a product at a branch; expiry and damaged-stock reporting read from here. |
-| `StockMovement`                       | Branch                                           | Every change of quantity with a reason and a reference to what caused it. Append-only; corrections are new movements.    |
-| `Stocktake` / `StocktakeLine`         | Branch                                           | A counted stocktake and its lines, with the resulting adjustments expressed as movements.                                |
-| `StockTransfer` / `StockTransferLine` | Tenant, with `from_branch_id` and `to_branch_id` | A transfer spans two branches of the same tenant, so it is tenant-scoped with two branch references.                     |
+| Entity                                | Scope                                            | Notes                                                                                                                                                                                                |
+| ------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `StockItem`                           | Branch                                           | Implemented as `stock_item`: one row per product per branch, quantity `numeric(14,3)`, unique on `(branch_id, product_id)`.                                                                          |
+| `StockBatch`                          | Branch                                           | Implemented as `stock_batch`: batch number, expiry date, quantity; unique on `(branch_id, product_id, batch_number)`.                                                                                |
+| `StockMovement`                       | Branch                                           | Implemented as `stock_movement`: signed quantity delta, a reason enum, and an optional reference to what caused it. Append-only in the database: the application role has no UPDATE or DELETE grant. |
+| `Stocktake` / `StocktakeLine`         | Branch                                           | A counted stocktake and its lines, with the resulting adjustments expressed as movements.                                                                                                            |
+| `StockTransfer` / `StockTransferLine` | Tenant, with `from_branch_id` and `to_branch_id` | A transfer spans two branches of the same tenant, so it is tenant-scoped with two branch references.                                                                                                 |
 
 ## 5. Sales, POS and returns (branch-scoped)
 

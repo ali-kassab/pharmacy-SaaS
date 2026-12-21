@@ -1036,3 +1036,86 @@ dependency, no secret, no generated client staged.
 
 **Next task:** T-012, branch stock: `stock_item`, `stock_batch` and `stock_movement`, branch-scoped,
 with movements append-only.
+
+---
+
+## Cycle 12: 21 December 2026, 07:38-07:50 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-012, Branch stock: quantities, batches and an append-only movement log
+
+**Why this task.** A product catalogue is not an inventory. Stock is what the POS sells from, what the
+purchasing module adds to, and what expiry alerts watch, so it is the last schema piece before the
+first sales endpoint.
+
+**Scope completed:** Three branch-scoped tables. `stock_item` holds one quantity per product per
+branch, unique on `(branch_id, product_id)`. `stock_batch` holds a batch number, an expiry date and a
+quantity, unique on `(branch_id, product_id, batch_number)`. `stock_movement` records a signed
+quantity delta with a reason and an optional reference to what caused it, and is append-only in the
+database: the application role holds no UPDATE or DELETE grant on it, so stock history cannot be
+rewritten by a service bug.
+
+All three carry `tenant_id` and reference their branch and product through composite foreign keys on
+`(id, tenant_id)`, so a stock row cannot point at another tenant's branch or product. RLS applies on
+the same contract as the rest of the schema. Branch filtering inside a tenant stays the application's
+job, which is exactly the split section 4 describes.
+
+The movement reason is an enum of the cases section 8 names: receipt, sale, return, adjustment,
+transfer in and out, damage and expiry. It is the one modelling choice in this task that the
+specification does not spell out as a list.
+
+**Files changed:**
+
+| File                                                          | Purpose                                                               |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                        | `StockItem`, `StockBatch`, `StockMovement`, `StockMovementReason`     |
+| `prisma/migrations/20261221053948_branch_stock/migration.sql` | Tables, constraints, indexes, RLS, the append-only revoke             |
+| `test/integration/stock.spec.ts`                              | Eight tests, including the cross-tenant reference and the two denials |
+| `docs/data-model.md`                                          | Inventory rows updated to the implemented shape                       |
+| `PROGRESS.md`                                                 | This entry                                                            |
+
+**Acceptance criteria status:**
+
+| Criterion                                            | Status | Evidence                                                                 |
+| ---------------------------------------------------- | ------ | ------------------------------------------------------------------------ |
+| Quantity per product per branch                      | Met    | Created and read back as `12.5` from `12.500`                            |
+| One row per product per branch                       | Met    | Duplicate rejected (P2002)                                               |
+| Batch with expiry                                    | Met    | Stored date reads back as `2027-06-30`                                   |
+| A stock row cannot point at another tenant's product | Met    | Composite foreign key rejects it                                         |
+| Movements carry a reason and a reference             | Met    | Created with `RECEIPT` and a purchase reference                          |
+| Movements cannot be rewritten                        | Met    | UPDATE and DELETE both denied for the application role                   |
+| Tenant isolation                                     | Met    | Tenant B sees none of tenant A's stock, even with identical branch codes |
+| Checks green                                         | Met    | See below                                                                |
+| Exactly one commit                                   | Met    | One commit on `main` for this task                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                                                   | Result                                                               |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `npx prisma validate`                                                                     | Schema valid                                                         |
+| `npx prisma migrate dev --create-only --name branch_stock`, then `npx prisma migrate dev` | Applied; client generated                                            |
+| `information_schema.columns`                                                              | `quantity` and `quantity_delta` are numeric, `expiry_date` is a date |
+| `npx jest test/integration/stock.spec.ts`                                                 | 8 tests passed                                                       |
+| `npm run test:integration`                                                                | 10 suites, 59 tests passed                                           |
+| `npm run test`                                                                            | 8 suites, 41 tests passed                                            |
+| `npm run typecheck`, `lint`, `format:check`, `build`                                      | All clean                                                            |
+
+**Full-diff review result:** Three models and one enum, one migration, one test suite and the
+data-model rows. No dependency, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **No stock endpoint yet.** The tables exist; moving stock (receive, adjust, transfer) is business
+   logic with its own rules and will follow as its own task.
+2. **`stock_item.quantity` is a stored number, not a derived one.** Keeping it consistent with the
+   movement log is the service's job; a reconciliation test belongs with that service.
+3. **No stocktake or transfer tables yet.** They are classified in the data model and not built.
+
+**Next task:** T-013, the products module (create, list, update, with the branches pattern), or the
+stock service that moves quantities and writes movements. The products module is the smaller of the
+two and completes the pair the POS will read from.
