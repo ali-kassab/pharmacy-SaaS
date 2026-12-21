@@ -960,3 +960,79 @@ the endpoint table. No dependency, no schema change, no secret.
 
 **Next task:** T-011, the tenant product and branch stock schema, which is what the POS and inventory
 modules need underneath and the largest remaining piece that needs no new decision.
+
+---
+
+## Cycle 11: 21 December 2026, 04:37-04:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-011, Tenant product schema
+
+**Why this task.** Every remaining module (stock, sales, purchasing) needs a tenant product to point
+at. It is tenant-scoped, so it uses the tenant context built in T-008, and it is the smallest piece
+of the data model that unblocks the POS work.
+
+**Scope completed:** A `product` table scoped to one tenant: name, unit, optional barcode, optional
+link to a global `Medicine`, selling price as `numeric(14,4)`, an active flag, and timestamps. Unique
+per tenant on name and on barcode, so two pharmacies may both sell "Panadol 500" while one pharmacy
+cannot have it twice. Row-Level Security on the same contract as the rest of the schema, and a
+composite key target so later stock and sale rows can reference a product together with its tenant.
+
+Two simplifications were made rather than invented, and both are recorded in `docs/data-model.md`:
+the selling price sits on the product instead of a separate price table (price history belongs with
+the sales module, where a change has a reason), and a product carries one optional barcode instead of
+a barcode table.
+
+**Files changed:**
+
+| File                                                            | Purpose                                                                                        |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                          | `Product`, with its back-relations on tenant and medicine                                      |
+| `prisma/migrations/20261221023905_tenant_product/migration.sql` | Table, unique constraints, indexes, RLS policy                                                 |
+| `test/integration/product.spec.ts`                              | Six tests: exact price, isolation, cross-tenant write refusal, uniqueness scope, medicine link |
+| `docs/data-model.md`                                            | Product, barcode and price rows updated to the implemented shape                               |
+| `PROGRESS.md`                                                   | This entry                                                                                     |
+
+**Acceptance criteria status:**
+
+| Criterion                                        | Status | Evidence                                                                           |
+| ------------------------------------------------ | ------ | ---------------------------------------------------------------------------------- |
+| Product is tenant-scoped and RLS-protected       | Met    | Policy installed; tenant B sees none of tenant A's products                        |
+| A product cannot be written for another tenant   | Met    | Row-level security error in the test                                               |
+| Money is exact                                   | Met    | `27.3500` reads back as `27.35`, `3.0451` is not rounded                           |
+| Name and barcode unique per tenant, not globally | Met    | Duplicate inside a tenant is rejected; the same name in another tenant is accepted |
+| Optional link to the global catalogue            | Met    | Product points at a `medicine` row and reads it back                               |
+| Checks green                                     | Met    | See below                                                                          |
+| Exactly one commit                               | Met    | One commit on `main` for this task                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                                                     | Result                                          |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `npx prisma validate`                                                                       | Schema valid                                    |
+| `npx prisma migrate dev --create-only --name tenant_product`, then `npx prisma migrate dev` | Migration created and applied; client generated |
+| `information_schema.columns` for `product`                                                  | `sell_price` is `numeric(14,4)`                 |
+| `npx jest test/integration/product.spec.ts`                                                 | 6 tests passed                                  |
+| `npm run test:integration`                                                                  | 9 suites, 51 tests passed                       |
+| `npm run test`                                                                              | 8 suites, 41 tests passed                       |
+| `npm run typecheck`, `lint`, `format:check`, `build`                                        | All clean                                       |
+
+**Full-diff review result:** One model, one migration, one test suite and the data-model rows. No
+dependency, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **No endpoint for products yet.** The table exists; the module (create, list, price change) is the
+   next slice and will follow the branches module pattern.
+2. **No stock tables yet.** Quantity, batches and expiry are branch-scoped and come next; the product
+   is only what a tenant carries.
+3. **The price is a single value per product.** If the owner wants branch-level pricing, that is open
+   question 4 and a migration.
+
+**Next task:** T-012, branch stock: `stock_item`, `stock_batch` and `stock_movement`, branch-scoped,
+with movements append-only.

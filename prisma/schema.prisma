@@ -67,6 +67,7 @@ model BusinessTenant {
   memberships Membership[]
   roles       Role[]
   auditLogs   AuditLog[]
+  products    Product[]
 
   @@map("business_tenant")
 }
@@ -231,8 +232,36 @@ model Medicine {
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   category MedicineCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  products Product[]
 
   @@index([brandName])
   @@index([activeIngredient])
   @@map("medicine")
+}
+
+/// What a tenant sells or stocks. Tenant-scoped, not branch-scoped: a business decides what it
+/// carries, and branch-level availability and quantity come with the stock tables.
+///
+/// The selling price lives here at tenant level. Branch-level price overrides are not in the
+/// specification and are recorded as an open question in docs/data-model.md, not assumed.
+model Product {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  medicineId String?  @map("medicine_id") @db.Uuid
+  name       String
+  unit       String
+  barcode    String?
+  sellPrice  Decimal  @map("sell_price") @db.Decimal(14, 4)
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  medicine Medicine?      @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, name])
+  @@unique([tenantId, barcode])
+  // Composite key target, so a child row can reference a product together with its tenant.
+  @@unique([id, tenantId])
+  @@map("product")
 }
