@@ -18,6 +18,7 @@ describe('stock module (integration)', () => {
   let tenantA: string;
   let tenantB: string;
   let branchA: string;
+  let branchA2: string;
   let branchB: string;
   let memberOfA: string;
   let memberOfB: string;
@@ -38,6 +39,9 @@ describe('stock module (integration)', () => {
     ).id;
     branchA = (
       await owner.branch.create({ data: { tenantId: tenantA, name: 'Main', code: 'MAIN' } })
+    ).id;
+    branchA2 = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Second', code: 'SECOND' } })
     ).id;
     branchB = (
       await owner.branch.create({ data: { tenantId: tenantB, name: 'Main', code: 'MAIN' } })
@@ -217,5 +221,61 @@ describe('stock module (integration)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.data).toHaveLength(0);
+  });
+
+  it('transfers stock to another branch in one transaction', async () => {
+    const response = await post(`/branches/${branchA}/stock/transfer`).send({
+      productId: productA,
+      toBranchId: branchA2,
+      quantity: '3.5',
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.quantity).toBe('10.000');
+
+    const destination = await owner.stockItem.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA2, productId: productA },
+    });
+    expect(destination.quantity.toFixed(3)).toBe('3.500');
+
+    const movements = await owner.stockMovement.findMany({
+      where: { tenantId: tenantA, reason: { in: ['TRANSFER_OUT', 'TRANSFER_IN'] } },
+    });
+    expect(movements).toHaveLength(2);
+  });
+
+  it('refuses a transfer larger than the stock on hand, and moves nothing', async () => {
+    const response = await post(`/branches/${branchA}/stock/transfer`).send({
+      productId: productA,
+      toBranchId: branchA2,
+      quantity: '999',
+    });
+
+    expect(response.status).toBe(409);
+
+    const source = await owner.stockItem.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, productId: productA },
+    });
+    expect(source.quantity.toFixed(3)).toBe('10.000');
+  });
+
+  it('refuses a transfer to a branch of another tenant', async () => {
+    const response = await post(`/branches/${branchA}/stock/transfer`).send({
+      productId: productA,
+      toBranchId: branchB,
+      quantity: '1',
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  it('refuses a transfer to the same branch', async () => {
+    const response = await post(`/branches/${branchA}/stock/transfer`).send({
+      productId: productA,
+      toBranchId: branchA,
+      quantity: '1',
+    });
+
+    expect(response.status).toBe(409);
   });
 });

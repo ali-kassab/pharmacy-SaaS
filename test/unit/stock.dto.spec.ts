@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseAdjustStock, parseReceiveStock } from '../../src/stock/stock.dto';
+import { parseAdjustStock, parseReceiveStock, parseTransferStock } from '../../src/stock/stock.dto';
 
 const PRODUCT = '11111111-1111-7111-8111-111111111111';
 
@@ -97,5 +97,33 @@ describe('parseAdjustStock', () => {
         }),
       ),
     ).toContain('note must be at most 200 characters');
+  });
+});
+
+describe('parseTransferStock', () => {
+  const BRANCH = '22222222-2222-7222-8222-222222222222';
+
+  it('accepts a transfer to another branch', () => {
+    expect(parseTransferStock({ productId: PRODUCT, toBranchId: BRANCH, quantity: '2.5' })).toEqual(
+      {
+        productId: PRODUCT,
+        toBranchId: BRANCH,
+        quantity: '2.5',
+      },
+    );
+  });
+
+  it('requires a destination branch', () => {
+    expect(messagesOf(() => parseTransferStock({ productId: PRODUCT, quantity: '1' }))).toContain(
+      'toBranchId is required',
+    );
+  });
+
+  it('refuses a zero quantity', () => {
+    expect(
+      messagesOf(() =>
+        parseTransferStock({ productId: PRODUCT, toBranchId: BRANCH, quantity: '0' }),
+      ),
+    ).toContain('quantity must be a positive amount with at most three decimal places');
   });
 });

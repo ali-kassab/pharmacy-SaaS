@@ -1278,3 +1278,80 @@ endpoint table. No dependency, no schema change, no secret.
 
 **Next task:** T-015, transfer stock between two branches in one transaction, with both movements and
 no half-transfer possible.
+
+---
+
+## Cycle 15: 21 December 2026, 16:40-16:55 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-015, Transfer stock between two branches
+
+**Why this task.** A pharmacy with more than one branch moves stock between them, and a transfer is
+the one stock operation that touches two rows at once. Done carelessly it leaves one branch short and
+the other unchanged.
+
+**Scope completed:** `POST /branches/:branchId/stock/transfer` with `{ productId, toBranchId,
+quantity }`. Both branches and the product are checked against the tenant inside one transaction; the
+source is decremented, the destination incremented or created, and both movements (`TRANSFER_OUT` and
+`TRANSFER_IN`, each referencing the other branch) are written in that same transaction. A failure
+anywhere rolls the whole thing back, so a half-transfer cannot exist.
+
+Refusals: the same branch is a 409, a destination in another tenant is a 404, and a quantity larger
+than the stock on hand is a 409 with the quantity unchanged afterwards.
+
+Batches are not carried across. Transferring at product level keeps the rule simple; moving a specific
+batch needs the caller to choose one, which belongs with the transfer screen rather than the API.
+
+**Files changed:**
+
+| File                                    | Purpose                                            |
+| --------------------------------------- | -------------------------------------------------- |
+| `src/stock/stock.dto.ts`                | `parseTransferStock`                               |
+| `src/stock/stock.service.ts`            | `transfer`, with both movements in one transaction |
+| `src/stock/stock.controller.ts`         | The route                                          |
+| `test/unit/stock.dto.spec.ts`           | Three transfer validation tests                    |
+| `test/unit/stock.service.spec.ts`       | Three transfer service tests                       |
+| `test/integration/stock-module.spec.ts` | Four transfer tests through the API                |
+| `README.md`                             | Endpoint table                                     |
+| `PROGRESS.md`                           | This entry                                         |
+
+**Acceptance criteria status:**
+
+| Criterion                               | Status | Evidence                                                           |
+| --------------------------------------- | ------ | ------------------------------------------------------------------ |
+| Source decreases, destination increases | Met    | 13.5 becomes 10.0 at the source and 3.5 appears at the destination |
+| Both movements written                  | Met    | Exactly two `TRANSFER_*` rows                                      |
+| No half-transfer                        | Met    | One transaction; a refusal leaves both sides unchanged             |
+| Insufficient stock refused              | Met    | 409 on 999 from 10, source still 10.000                            |
+| Same branch refused                     | Met    | 409                                                                |
+| Another tenant's branch refused         | Met    | 404                                                                |
+| Checks green                            | Met    | See below                                                          |
+| Exactly one commit                      | Met    | One commit on `main` for this task                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                              | Result                     |
+| ---------------------------------------------------- | -------------------------- |
+| `npm run test`                                       | 12 suites, 82 tests passed |
+| `npm run test:integration`                           | 12 suites, 81 tests passed |
+| `npm run typecheck`, `lint`, `format:check`, `build` | All clean                  |
+
+**Full-diff review result:** Three source files extended, three test files extended, the endpoint
+table. No dependency, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **The concurrency risk from T-014 applies here too**, and a transfer is worse than a receipt: two
+   simultaneous transfers of the last units can both pass the check. The fix is a serialisable
+   transaction or an atomic conditional update, and it belongs with the sales task where the same
+   problem is much more frequent.
+2. **No transfer history view.** The movements record it; nothing lists transfers as a document.
+3. **Batch-level transfer is not supported.** Documented above rather than half-built.
+
+**Next task:** T-016, the sales module: a sale that decrements stock, writes movements, and refuses to
+sell what is not there. It is also the task that must close the concurrency risk.

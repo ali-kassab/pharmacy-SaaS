@@ -159,3 +159,48 @@ export function parseAdjustStock(input: unknown): AdjustStockInput {
   }
   return parsed;
 }
+
+export interface TransferStockInput {
+  productId: string;
+  toBranchId: string;
+  quantity: string;
+  note?: string;
+}
+
+export function parseTransferStock(input: unknown): TransferStockInput {
+  const body = asRecord(input);
+  const problems: string[] = [];
+
+  const productId = readUuid(body.productId, 'productId', problems);
+  const toBranchId = readUuid(body.toBranchId, 'toBranchId', problems);
+
+  const rawQuantity = typeof body.quantity === 'string' ? body.quantity.trim() : '';
+  let quantity: string | undefined;
+  if (rawQuantity === '') {
+    problems.push('quantity is required');
+  } else if (!QUANTITY_PATTERN.test(rawQuantity) || Number(rawQuantity) <= 0) {
+    problems.push('quantity must be a positive amount with at most three decimal places');
+  } else {
+    quantity = rawQuantity;
+  }
+
+  const note =
+    typeof body.note === 'string' && body.note.trim() !== '' ? body.note.trim() : undefined;
+  if (note !== undefined && note.length > 200) {
+    problems.push('note must be at most 200 characters');
+  }
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  const parsed: TransferStockInput = {
+    productId: productId as string,
+    toBranchId: toBranchId as string,
+    quantity: quantity as string,
+  };
+  if (note !== undefined) {
+    parsed.note = note;
+  }
+  return parsed;
+}

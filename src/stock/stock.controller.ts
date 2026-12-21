@@ -35,6 +35,16 @@ export class StockController {
     return { data: await this.stock.receive(this.context(request).tenantId, branchId, body) };
   }
 
+  @Post('transfer')
+  @HttpCode(200)
+  async transfer(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Body() body: unknown,
+  ): Promise<{ data: StockView }> {
+    return { data: await this.stock.transfer(this.context(request).tenantId, branchId, body) };
+  }
+
   @Post('adjust')
   @HttpCode(200)
   async adjust(

@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
-import { parseAdjustStock, parseReceiveStock } from './stock.dto';
+import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
 
 export interface StockView {
   productId: string;
@@ -159,6 +159,97 @@ export class StockService {
         unit: product.unit,
         quantity: updated.quantity.toFixed(3),
         updatedAt: updated.updatedAt,
+      };
+    });
+  }
+
+  /**
+   * Moves stock between two branches of the same tenant in one transaction: the source decrement,
+   * the destination increment and both movements land together, so a half-transfer is impossible.
+   *
+   * Batches are not carried across: transferring at product level keeps the rule simple, and moving
+   * a specific batch needs the caller to choose one, which belongs with the transfer screens.
+   */
+  async transfer(tenantId: string, fromBranchId: string, body: unknown): Promise<StockView> {
+    const input = parseTransferStock(body);
+
+    if (input.toBranchId === fromBranchId) {
+      throw new ConflictException('Source and destination branch are the same');
+    }
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, fromBranchId);
+      await this.assertBranch(tx, tenantId, input.toBranchId);
+      const product = await this.assertProduct(tx, tenantId, input.productId);
+
+      const quantity = new Prisma.Decimal(input.quantity);
+
+      const source = await tx.stockItem.findUnique({
+        where: { branchId_productId: { branchId: fromBranchId, productId: input.productId } },
+      });
+      if (!source) {
+        throw new NotFoundException('This product has no stock at the source branch');
+      }
+      if (source.quantity.lessThan(quantity)) {
+        throw new ConflictException(
+          `Not enough stock to transfer: ${source.quantity.toFixed(3)} on hand, ${input.quantity} requested`,
+        );
+      }
+
+      const updatedSource = await tx.stockItem.update({
+        where: { id: source.id },
+        data: { quantity: source.quantity.minus(quantity) },
+      });
+
+      const destination = await tx.stockItem.findUnique({
+        where: { branchId_productId: { branchId: input.toBranchId, productId: input.productId } },
+      });
+      if (destination) {
+        await tx.stockItem.update({
+          where: { id: destination.id },
+          data: { quantity: destination.quantity.plus(quantity) },
+        });
+      } else {
+        await tx.stockItem.create({
+          data: {
+            tenantId,
+            branchId: input.toBranchId,
+            productId: input.productId,
+            quantity,
+          },
+        });
+      }
+
+      await tx.stockMovement.create({
+        data: {
+          tenantId,
+          branchId: fromBranchId,
+          productId: input.productId,
+          quantityDelta: quantity.negated(),
+          reason: 'TRANSFER_OUT',
+          referenceType: 'branch_transfer',
+          referenceId: input.toBranchId,
+        },
+      });
+
+      await tx.stockMovement.create({
+        data: {
+          tenantId,
+          branchId: input.toBranchId,
+          productId: input.productId,
+          quantityDelta: quantity,
+          reason: 'TRANSFER_IN',
+          referenceType: 'branch_transfer',
+          referenceId: fromBranchId,
+        },
+      });
+
+      return {
+        productId: product.id,
+        productName: product.name,
+        unit: product.unit,
+        quantity: updatedSource.quantity.toFixed(3),
+        updatedAt: updatedSource.updatedAt,
       };
     });
   }

@@ -169,3 +169,76 @@ describe('StockService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe('StockService.transfer', () => {
+  const TO_BRANCH = '22222222-2222-7222-8222-222222222222';
+
+  it('refuses a transfer to the same branch', async () => {
+    const sameBranch = '33333333-3333-7333-8333-333333333333';
+    const service = serviceWith(baseTx());
+
+    await expect(
+      service.transfer(TENANT, sameBranch, {
+        productId: PRODUCT,
+        toBranchId: sameBranch,
+        quantity: '1',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('refuses a transfer larger than the stock on hand', async () => {
+    const tx = baseTx({
+      stockItem: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ id: 'item-1', quantity: new Prisma.Decimal('2') }),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
+    });
+    const service = serviceWith(tx);
+
+    await expect(
+      service.transfer(TENANT, BRANCH, {
+        productId: PRODUCT,
+        toBranchId: TO_BRANCH,
+        quantity: '3',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('writes both movements when the transfer succeeds', async () => {
+    const tx = baseTx({
+      stockItem: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce({ id: 'item-1', quantity: new Prisma.Decimal('10') })
+          .mockResolvedValueOnce(null),
+        create: jest.fn().mockResolvedValue({ id: 'item-2' }),
+        update: jest.fn().mockImplementation(({ data }) => ({
+          id: 'item-1',
+          quantity: data.quantity,
+          updatedAt: new Date('2026-12-21T00:00:00Z'),
+        })),
+      },
+    });
+    const service = serviceWith(tx);
+
+    const result = await service.transfer(TENANT, BRANCH, {
+      productId: PRODUCT,
+      toBranchId: TO_BRANCH,
+      quantity: '4',
+    });
+
+    expect(result.quantity).toBe('6.000');
+    expect(tx.stockMovement.create).toHaveBeenCalledTimes(2);
+    expect(tx.stockMovement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ reason: 'TRANSFER_OUT', branchId: BRANCH }),
+    });
+    expect(tx.stockMovement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ reason: 'TRANSFER_IN', branchId: TO_BRANCH }),
+    });
+  });
+});
