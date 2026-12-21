@@ -1435,3 +1435,93 @@ rows. No dependency, no secret, no generated client staged.
 **Next task:** T-017, `POST /branches/:branchId/sales`: validate the lines, price them from the
 product, refuse to sell what is not in stock, decrement stock with movements, and close the
 concurrency risk with a serialisable transaction or an atomic conditional update.
+
+## Cycle 17: 21 December 2026, 22:42-23:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-017, the sales endpoint
+
+**Why this task.** The sale tables had no writer. This cycle makes a sale possible through the API, and
+closes the concurrency risk carried since T-014: two stock operations at the same moment could both
+pass an availability check and leave the shelf below zero.
+
+**Scope completed:** `POST /branches/:branchId/sales`. A request carries the products and quantities
+and nothing else; the price is read from the product record inside the transaction, so a client cannot
+name its own price, and a test sends a cheaper price in the body and shows the response ignoring it.
+Each line may carry a discount, which is refused if it exceeds the line value. Money is rounded to the
+cent half-up, and a test proves 1.005 becomes 1.01 rather than 1.00.
+
+Stock is taken with one atomic conditional update per line (`quantity = quantity - sold` where
+`quantity >= sold`). The database decides a race, not a prior read: the losing transaction matches no
+row, its sale is refused, and its whole transaction rolls back, so a refused cart leaves no sale, no
+line and no movement behind. Lines are taken in product id order so two carts holding the same
+products cannot deadlock each other. Each line writes one `SALE` movement pointing at the sale id, and
+the sale writes one `sale.created` audit entry in the same transaction.
+
+Deliberately not in this task: payments, returns, voiding a sale, suspended carts and printing. They
+are separate tasks, and an invoice number still waits on D2.
+
+**Files changed:**
+
+| File                                    | Purpose                                                               |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| `src/sales/sales.dto.ts`                | Hand-written validation of the cart, price fields ignored             |
+| `src/sales/sales.service.ts`            | Pricing, totals, conditional stock decrement, movements, audit        |
+| `src/sales/sales.controller.ts`         | `POST /branches/:branchId/sales`                                      |
+| `src/sales/sales.module.ts`             | Module wiring                                                         |
+| `src/app.module.ts`                     | Registers `SalesModule`                                               |
+| `test/unit/sales.dto.spec.ts`           | Twelve parsing tests, including a client-sent price being ignored     |
+| `test/unit/sales.service.spec.ts`       | Twelve service tests: pricing, half-up rounding, refusals, lock order |
+| `test/integration/sales-module.spec.ts` | Twelve tests over HTTP against PostgreSQL, including the race         |
+| `PROGRESS.md`                           | This entry                                                            |
+
+**Acceptance criteria status:**
+
+| Criterion                               | Status | Evidence                                                            |
+| --------------------------------------- | ------ | ------------------------------------------------------------------- |
+| A sale can be recorded through the API  | Met    | `201` with subtotal, discount total and total                       |
+| Price comes from the product            | Met    | Body price `0.0100` ignored, line reads `27.3500`                   |
+| Money rounded to the cent, half up      | Met    | `1.5 x 0.6700 = 1.005` stored as `1.01`                             |
+| Discounts cannot exceed the line        | Met    | `409` on a discount larger than the line value                      |
+| No sale without stock                   | Met    | `409` with the quantity on hand, no sale and no movement written    |
+| Stock and movements agree after a sale  | Met    | Stored quantity equals the sum of the movements                     |
+| Two simultaneous sales of the last unit | Met    | One `201`, one `409`, stock `0.000`, one line written               |
+| Tenant and branch scoping               | Met    | Another tenant's branch is `404`, another tenant's product is `404` |
+| Audit entry in the same transaction     | Met    | `sale.created` with actor, branch and total                         |
+| Checks green                            | Met    | See below                                                           |
+| Exactly one commit                      | Met    | One commit on `main` for this task                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 14 suites, 106 tests passed |
+| `npm run test:integration` | 14 suites, 100 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four new source files, one module registration, three test files and this
+entry. No dependency, no migration, no schema change, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **D2 is open and now the only thing missing from a printable sale.** A sale records and returns its
+   totals, but has no number to print on an invoice.
+2. **Payments and returns do not exist.** A sale is recorded as completed with no payment method and
+   no way to reverse it through the API; the schema can hold both.
+3. **Offline POS is not implemented and cannot be until section 7's operation set is approved.** The
+   server refuses to oversell; an offline till selling against a stale snapshot is the case that
+   policy has to answer.
+4. **`createdBy` comes from the development identity header.** It is a real user id, but the header is
+   not authentication, as recorded since T-008.
+
+**Next task:** T-018, reading sales back: `GET /branches/:branchId/sales` with a date range and
+`GET /branches/:branchId/sales/:id` with its lines, so a sale can be found and reprinted. It needs no
+open decision, and it is what a report or a return will read.

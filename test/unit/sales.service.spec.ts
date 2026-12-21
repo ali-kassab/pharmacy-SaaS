@@ -1,0 +1,253 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { AuditService } from '../../src/audit/audit.service';
+import { SalesService } from '../../src/sales/sales.service';
+import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
+
+const TENANT = 'tenant-1';
+const USER = 'user-1';
+const BRANCH = 'branch-1';
+const PRODUCT = '11111111-1111-7111-8111-111111111111';
+const OTHER = '22222222-2222-7222-8222-222222222222';
+
+function serviceWith(tx: Record<string, unknown>): {
+  service: SalesService;
+  audit: { record: jest.Mock };
+} {
+  const tenantPrisma = {
+    run: jest.fn((_tenantId: string, work: (client: unknown) => unknown) => work(tx)),
+  } as unknown as TenantPrismaService;
+  const audit = { record: jest.fn().mockResolvedValue({ id: 'audit-1' }) };
+  return { service: new SalesService(tenantPrisma, audit as unknown as AuditService), audit };
+}
+
+function baseTx(overrides: Record<string, unknown> = {}) {
+  return {
+    branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH }) },
+    product: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: PRODUCT, name: 'Panadol', sellPrice: new Prisma.Decimal('27.3500'), isActive: true },
+        { id: OTHER, name: 'Brufen', sellPrice: new Prisma.Decimal('10.0000'), isActive: true },
+      ]),
+    },
+    sale: {
+      create: jest.fn().mockResolvedValue({
+        id: 'sale-1',
+        status: 'COMPLETED',
+        createdAt: new Date('2026-12-21T12:00:00Z'),
+      }),
+    },
+    saleLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    stockItem: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn().mockResolvedValue({ quantity: new Prisma.Decimal('5.000') }),
+    },
+    stockMovement: { create: jest.fn().mockResolvedValue({ id: 'movement-1' }) },
+    ...overrides,
+  };
+}
+
+describe('SalesService', () => {
+  it('prices the line from the product, not from the request', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    const sale = await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: PRODUCT, quantity: '2', unitPrice: '0.0100' }],
+    });
+
+    expect(sale.lines[0].unitPrice).toBe('27.3500');
+    expect(sale.subtotal).toBe('54.70');
+    expect(sale.total).toBe('54.70');
+  });
+
+  it('subtracts a line discount from the line total', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    const sale = await service.create(TENANT, USER, BRANCH, {
+      lines: [
+        { productId: PRODUCT, quantity: '1', discount: '2.35' },
+        { productId: OTHER, quantity: '0.333' },
+      ],
+    });
+
+    expect(sale.lines[0].lineTotal).toBe('25.00');
+    // 0.333 x 10.0000 = 3.33 exactly at two places.
+    expect(sale.lines[1].lineTotal).toBe('3.33');
+    expect(sale.subtotal).toBe('30.68');
+    expect(sale.discountTotal).toBe('2.35');
+    expect(sale.total).toBe('28.33');
+  });
+
+  it('rounds a half cent up, not to the nearest even cent', async () => {
+    const CHEAP = '33333333-3333-7333-8333-333333333333';
+    const tx = baseTx({
+      product: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { id: CHEAP, name: 'Gauze', sellPrice: new Prisma.Decimal('0.6700'), isActive: true },
+          ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const sale = await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: CHEAP, quantity: '1.5' }],
+    });
+
+    // 1.5 x 0.6700 = 1.005 exactly; half up gives 1.01 where rounding to even would give 1.00.
+    expect(sale.lines[0].lineTotal).toBe('1.01');
+    expect(sale.total).toBe('1.01');
+  });
+
+  it('records the sale, its lines and one movement per line', async () => {
+    const tx = baseTx();
+    const { service, audit } = serviceWith(tx);
+
+    await service.create(TENANT, USER, BRANCH, {
+      lines: [
+        { productId: PRODUCT, quantity: '2' },
+        { productId: OTHER, quantity: '1' },
+      ],
+    });
+
+    expect(tx.saleLine.createMany).toHaveBeenCalledWith({
+      data: expect.arrayContaining([
+        expect.objectContaining({ saleId: 'sale-1', productId: PRODUCT }),
+        expect.objectContaining({ saleId: 'sale-1', productId: OTHER }),
+      ]),
+    });
+    expect(tx.stockMovement.create).toHaveBeenCalledTimes(2);
+    expect(tx.stockMovement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        productId: PRODUCT,
+        quantityDelta: expect.any(Prisma.Decimal),
+        reason: 'SALE',
+        referenceType: 'sale',
+        referenceId: 'sale-1',
+      }),
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'sale.created', entityType: 'sale', entityId: 'sale-1' }),
+      tx,
+    );
+  });
+
+  it('takes stock with one conditional update that cannot go negative', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    await service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '2' }] });
+
+    expect(tx.stockItem.updateMany).toHaveBeenCalledWith({
+      where: {
+        tenantId: TENANT,
+        branchId: BRANCH,
+        productId: PRODUCT,
+        quantity: { gte: expect.any(Prisma.Decimal) },
+      },
+      data: { quantity: { decrement: expect.any(Prisma.Decimal) } },
+    });
+  });
+
+  it('refuses the sale when the stock is gone and says how much is left', async () => {
+    const tx = baseTx({
+      stockItem: {
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findUnique: jest.fn().mockResolvedValue({ quantity: new Prisma.Decimal('1.000') }),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '2' }] }),
+    ).rejects.toThrow(/Not enough stock of Panadol: 1.000 on hand, 2.000 requested/);
+  });
+
+  it('refuses the sale when the branch never had the product', async () => {
+    const tx = baseTx({
+      stockItem: {
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '1' }] }),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('takes stock in a fixed product order so two carts cannot deadlock', async () => {
+    const order: string[] = [];
+    const tx = baseTx({
+      stockItem: {
+        updateMany: jest.fn().mockImplementation(({ where }: { where: { productId: string } }) => {
+          order.push(where.productId);
+          return Promise.resolve({ count: 1 });
+        }),
+        findUnique: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await service.create(TENANT, USER, BRANCH, {
+      lines: [
+        { productId: OTHER, quantity: '1' },
+        { productId: PRODUCT, quantity: '1' },
+      ],
+    });
+
+    expect(order).toEqual([PRODUCT, OTHER]);
+  });
+
+  it('refuses a discount larger than the line', async () => {
+    const { service } = serviceWith(baseTx());
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, {
+        lines: [{ productId: OTHER, quantity: '1', discount: '10.01' }],
+      }),
+    ).rejects.toThrow(/larger than the line value/);
+  });
+
+  it('refuses a product that is no longer sold', async () => {
+    const tx = baseTx({
+      product: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: PRODUCT,
+            name: 'Panadol',
+            sellPrice: new Prisma.Decimal('27.35'),
+            isActive: false,
+          },
+        ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '1' }] }),
+    ).rejects.toThrow(/no longer sold/);
+  });
+
+  it('refuses a product that is not in this pharmacy', async () => {
+    const tx = baseTx({ product: { findMany: jest.fn().mockResolvedValue([]) } });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '1' }] }),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('refuses a branch that is not in this pharmacy', async () => {
+    const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, { lines: [{ productId: PRODUCT, quantity: '1' }] }),
+    ).rejects.toThrow(NotFoundException);
+  });
+});

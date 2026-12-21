@@ -1,0 +1,305 @@
+import { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { AppModule } from '../../src/app.module';
+import { requireDatabaseUrl } from './support/app-role';
+
+/**
+ * Selling through the API: the price comes from the product, the stock leaves the shelf, and a
+ * cart that asks for more than the shelf holds is refused with nothing written.
+ *
+ * The last test is the one that matters most: two tills selling the last box at the same moment.
+ * The conditional update in the database decides which sale wins, and the loser leaves no trace.
+ */
+describe('sales module (integration)', () => {
+  let app: INestApplication;
+  let owner: PrismaClient;
+
+  const suffix = randomUUID().slice(0, 8);
+  let tenantA: string;
+  let tenantB: string;
+  let branchA: string;
+  let branchB: string;
+  let memberOfA: string;
+  let memberOfB: string;
+  let panadol: string;
+  let brufen: string;
+
+  beforeAll(async () => {
+    owner = new PrismaClient({ datasourceUrl: requireDatabaseUrl() });
+
+    tenantA = (
+      await owner.businessTenant.create({
+        data: { name: `Sales mod A ${suffix}`, slug: `sales-mod-a-${suffix}` },
+      })
+    ).id;
+    tenantB = (
+      await owner.businessTenant.create({
+        data: { name: `Sales mod B ${suffix}`, slug: `sales-mod-b-${suffix}` },
+      })
+    ).id;
+    branchA = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Main', code: 'MAIN' } })
+    ).id;
+    branchB = (
+      await owner.branch.create({ data: { tenantId: tenantB, name: 'Main', code: 'MAIN' } })
+    ).id;
+    memberOfA = (
+      await owner.user.create({
+        data: { email: `sales-a-${suffix}@example.test`, fullName: 'A' },
+      })
+    ).id;
+    memberOfB = (
+      await owner.user.create({
+        data: { email: `sales-b-${suffix}@example.test`, fullName: 'B' },
+      })
+    ).id;
+    panadol = (
+      await owner.product.create({
+        data: {
+          tenantId: tenantA,
+          name: `Panadol ${suffix}`,
+          unit: 'box',
+          sellPrice: '27.3500',
+        },
+      })
+    ).id;
+    brufen = (
+      await owner.product.create({
+        data: { tenantId: tenantA, name: `Brufen ${suffix}`, unit: 'box', sellPrice: '10.0000' },
+      })
+    ).id;
+
+    await owner.membership.create({
+      data: { tenantId: tenantA, userId: memberOfA, status: 'ACTIVE' },
+    });
+    await owner.membership.create({
+      data: { tenantId: tenantB, userId: memberOfB, status: 'ACTIVE' },
+    });
+
+    app = await NestFactory.create(AppModule, { logger: false });
+    await app.init();
+  });
+
+  afterAll(async () => {
+    const tenants = { in: [tenantA, tenantB] };
+    await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
+    await owner.saleLine.deleteMany({ where: { tenantId: tenants } });
+    await owner.sale.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockMovement.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockBatch.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockItem.deleteMany({ where: { tenantId: tenants } });
+    await owner.product.deleteMany({ where: { tenantId: tenants } });
+    await owner.membership.deleteMany({ where: { tenantId: tenants } });
+    await owner.branch.deleteMany({ where: { tenantId: tenants } });
+    await owner.businessTenant.deleteMany({ where: { id: tenants } });
+    await owner.user.deleteMany({ where: { id: { in: [memberOfA, memberOfB] } } });
+    await app.close();
+    await owner.$disconnect();
+  });
+
+  function sell(branchId: string, body: unknown, tenantId = tenantA, userId = memberOfA) {
+    return request(app.getHttpServer())
+      .post(`/branches/${branchId}/sales`)
+      .set('x-dev-user-id', userId)
+      .set('x-tenant-id', tenantId)
+      .send(body as object);
+  }
+
+  async function receive(productId: string, quantity: string): Promise<void> {
+    const response = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/stock/receive`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ productId, quantity });
+
+    expect(response.status).toBe(201);
+  }
+
+  async function stockOf(productId: string): Promise<string | null> {
+    const row = await owner.stockItem.findUnique({
+      where: { branchId_productId: { branchId: branchA, productId } },
+    });
+    return row ? row.quantity.toFixed(3) : null;
+  }
+
+  async function salesCount(): Promise<number> {
+    return owner.sale.count({ where: { tenantId: tenantA } });
+  }
+
+  it('sells from stock and prices the line from the product', async () => {
+    await receive(panadol, '10.000');
+
+    const response = await sell(branchA, {
+      lines: [{ productId: panadol, quantity: '2', unitPrice: '0.0100' }],
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data).toMatchObject({
+      branchId: branchA,
+      status: 'COMPLETED',
+      subtotal: '54.70',
+      discountTotal: '0.00',
+      total: '54.70',
+    });
+    expect(response.body.data.lines[0]).toMatchObject({
+      productId: panadol,
+      quantity: '2.000',
+      unitPrice: '27.3500',
+      lineTotal: '54.70',
+    });
+    expect(await stockOf(panadol)).toBe('8.000');
+  });
+
+  it('writes one stock movement per line, pointing at the sale', async () => {
+    const saleId = (
+      await owner.sale.findFirstOrThrow({ where: { tenantId: tenantA, branchId: branchA } })
+    ).id;
+
+    const movement = await owner.stockMovement.findFirst({
+      where: { tenantId: tenantA, productId: panadol, reason: 'SALE' },
+    });
+
+    expect(movement).not.toBeNull();
+    expect(movement?.referenceType).toBe('sale');
+    expect(movement?.referenceId).toBe(saleId);
+    expect(movement?.quantityDelta.toFixed(3)).toBe('-2.000');
+  });
+
+  it('keeps the stock equal to the sum of its movements', async () => {
+    const sum = await owner.stockMovement.aggregate({
+      where: { tenantId: tenantA, branchId: branchA, productId: panadol },
+      _sum: { quantityDelta: true },
+    });
+
+    expect(sum._sum.quantityDelta?.toFixed(3)).toBe(await stockOf(panadol));
+  });
+
+  it('records the sale in the audit log', async () => {
+    const entries = await owner.auditLog.findMany({
+      where: { tenantId: tenantA, action: 'sale.created' },
+    });
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0].entityType).toBe('sale');
+    expect(entries[0].actorUserId).toBe(memberOfA);
+    expect(entries[0].branchId).toBe(branchA);
+  });
+
+  it('subtracts a discount and refuses to oversell', async () => {
+    const discounted = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '1', discount: '1.00' }],
+    });
+    expect(discounted.status).toBe(409);
+    expect(discounted.body.message).toMatch(/No stock of/);
+
+    await receive(brufen, '3.000');
+
+    const sale = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '3', discount: '1.00' }],
+    });
+    expect(sale.status).toBe(201);
+    expect(sale.body.data).toMatchObject({
+      subtotal: '30.00',
+      discountTotal: '1.00',
+      total: '29.00',
+    });
+    expect(sale.body.data.lines[0].lineTotal).toBe('29.00');
+  });
+
+  it('refuses a cart larger than the stock and writes nothing', async () => {
+    const before = await salesCount();
+    const stockBefore = await stockOf(brufen);
+
+    const response = await sell(branchA, { lines: [{ productId: brufen, quantity: '1' }] });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/Not enough stock/);
+    expect(await salesCount()).toBe(before);
+    expect(await stockOf(brufen)).toBe(stockBefore);
+  });
+
+  it('refuses the whole sale when one line cannot be covered', async () => {
+    const before = await salesCount();
+    const panadolBefore = await stockOf(panadol);
+
+    const response = await sell(branchA, {
+      lines: [
+        { productId: panadol, quantity: '1' },
+        { productId: brufen, quantity: '99' },
+      ],
+    });
+
+    expect(response.status).toBe(409);
+    expect(await salesCount()).toBe(before);
+    expect(await stockOf(panadol)).toBe(panadolBefore);
+  });
+
+  it('sells the last box once when two tills ask for it together', async () => {
+    const shortLived = (
+      await owner.product.create({
+        data: {
+          tenantId: tenantA,
+          name: `Last box ${suffix}`,
+          unit: 'box',
+          sellPrice: '5.0000',
+        },
+      })
+    ).id;
+    await receive(shortLived, '1.000');
+
+    const [first, second] = await Promise.all([
+      sell(branchA, { lines: [{ productId: shortLived, quantity: '1' }] }),
+      sell(branchA, { lines: [{ productId: shortLived, quantity: '1' }] }),
+    ]);
+
+    const statuses = [first.status, second.status].sort();
+    expect(statuses).toEqual([201, 409]);
+    expect(await stockOf(shortLived)).toBe('0.000');
+
+    const sold = await owner.saleLine.count({
+      where: { tenantId: tenantA, productId: shortLived },
+    });
+    expect(sold).toBe(1);
+  });
+
+  it('refuses a sale at another tenant branch', async () => {
+    const response = await sell(branchB, { lines: [{ productId: panadol, quantity: '1' }] });
+
+    // The branch does not exist for this tenant, so the answer is a plain 404 rather than a
+    // 403 that would confirm the branch exists somewhere else.
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/Branch not found/);
+  });
+
+  it('refuses a product that belongs to another pharmacy', async () => {
+    const foreign = await owner.product.create({
+      data: { tenantId: tenantB, name: `Foreign ${suffix}`, unit: 'box', sellPrice: '1.0000' },
+    });
+
+    const response = await sell(branchA, { lines: [{ productId: foreign.id, quantity: '1' }] });
+
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/Product not found/);
+    await owner.product.delete({ where: { id: foreign.id } });
+  });
+
+  it('refuses a body with no lines', async () => {
+    const response = await sell(branchA, { lines: [] });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('lines must contain at least one line');
+  });
+
+  it('stamps the sale with the user who recorded it', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    expect(sale.createdBy).toBe(memberOfA);
+    expect(sale.total).toBeInstanceOf(Prisma.Decimal);
+  });
+});
