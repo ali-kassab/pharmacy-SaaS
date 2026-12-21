@@ -1355,3 +1355,83 @@ table. No dependency, no schema change, no secret.
 
 **Next task:** T-016, the sales module: a sale that decrements stock, writes movements, and refuses to
 sell what is not there. It is also the task that must close the concurrency risk.
+
+---
+
+## Cycle 16: 21 December 2026, 19:41-19:55 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-016, Sale schema
+
+**Why this task.** The sales module is the first that produces revenue, so the money has to live in
+the right shape before an endpoint writes to it. A wrong column type here would round every price in
+the system, and the mistake would be invisible until a pharmacy reconciled its till.
+
+**Scope completed:** `sale` and `sale_line`. A sale carries subtotal, discount total and total as
+`numeric(14,2)`, a status, and who created it and when. A line carries quantity `numeric(14,3)`, the
+unit price `numeric(14,4)` copied at the time of sale, a discount and a line total. Both are
+tenant-scoped, RLS-protected, and reference branch and product through composite keys on
+`(id, tenant_id)`.
+
+There is **no invoice number column**, deliberately: how numbers are allocated and how that works
+offline is owner decision D2, which is still open. A sale is identified by its id until he decides, and
+a test asserts the absence of the column so nobody adds one quietly.
+
+The application role cannot delete a sale or a line: a mistake is voided with a status change and a
+reversing record, which is section 9's correction model.
+
+**Files changed:**
+
+| File                                                  | Purpose                                                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                | `Sale`, `SaleLine`, `SaleStatus`                                                        |
+| `prisma/migrations/20261221174321_sale/migration.sql` | Tables, constraints, RLS, the delete revokes                                            |
+| `test/integration/sale.spec.ts`                       | Seven tests: exact money, isolation, cross-tenant refusals, no delete, no number column |
+| `docs/data-model.md`                                  | Sale and SaleLine rows updated to the implemented shape                                 |
+| `PROGRESS.md`                                         | This entry                                                                              |
+
+**Acceptance criteria status:**
+
+| Criterion                               | Status | Evidence                                              |
+| --------------------------------------- | ------ | ----------------------------------------------------- |
+| Money stored exactly                    | Met    | `54.50` and `27.3500` read back unchanged             |
+| Lines belong to the sale and the tenant | Met    | Line created, read back by sale id                    |
+| Tenant isolation                        | Met    | Tenant B sees no sales and no lines                   |
+| Cross-tenant product refused            | Met    | Foreign key or RLS error on the line                  |
+| Cross-tenant sale refused               | Met    | Row-level security error                              |
+| Sales cannot be deleted                 | Met    | DELETE denied for the application role on both tables |
+| No invoice number before D2             | Met    | Column absent, asserted by a test                     |
+| Checks green                            | Met    | See below                                             |
+| Exactly one commit                      | Met    | One commit on `main` for this task                    |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                                                           | Result                                                                             |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `npx prisma validate`                                                             | Schema valid                                                                       |
+| `npx prisma migrate dev --create-only --name sale`, then `npx prisma migrate dev` | Applied; client generated                                                          |
+| `information_schema.columns`                                                      | All money columns `numeric(14,2)` except unit price `(14,4)` and quantity `(14,3)` |
+| `npx jest test/integration/sale.spec.ts`                                          | 7 tests passed                                                                     |
+| `npm run test:integration`                                                        | 13 suites, 88 tests passed                                                         |
+| `npm run test`                                                                    | 12 suites, 82 tests passed                                                         |
+| `npm run typecheck`, `lint`, `format:check`, `build`                              | All clean                                                                          |
+
+**Full-diff review result:** Two models and an enum, one migration, one test suite and the data-model
+rows. No dependency, no secret, no generated client staged.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **The sales endpoint does not exist yet.** This is the table it will write to.
+2. **D2 is now visibly blocking a field.** The moment a pharmacy prints an invoice it needs a number;
+   the table is ready for one and the column is absent until he decides.
+3. **The concurrency risk from T-014 and T-015 is still open** and the sales endpoint is where it
+   becomes frequent. The next task closes it.
+
+**Next task:** T-017, `POST /branches/:branchId/sales`: validate the lines, price them from the
+product, refuse to sell what is not in stock, decrement stock with movements, and close the
+concurrency risk with a serialisable transaction or an atomic conditional update.

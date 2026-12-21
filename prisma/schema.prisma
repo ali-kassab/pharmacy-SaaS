@@ -88,6 +88,7 @@ model Branch {
   stockItems         StockItem[]
   stockBatches       StockBatch[]
   stockMovements     StockMovement[]
+  sales              Sale[]
 
   @@unique([tenantId, code])
   // Composite key target: lets child rows reference a branch together with its tenant,
@@ -269,6 +270,7 @@ model Product {
   stockItems    StockItem[]
   stockBatches  StockBatch[]
   stockMovements StockMovement[]
+  saleLines      SaleLine[]
   @@map("product")
 }
 
@@ -341,4 +343,53 @@ model StockMovement {
   @@index([tenantId, createdAt])
   @@index([branchId, productId, createdAt])
   @@map("stock_movement")
+}
+
+enum SaleStatus {
+  COMPLETED
+  VOIDED
+}
+
+/// A sale at a branch. Tenant and branch scoped; the money fields are stored, not derived, so a
+/// later price change cannot rewrite history.
+///
+/// There is deliberately no invoice number column yet: how numbers are allocated, and how that works
+/// offline, is owner decision D2 and is not decided. A sale is identified by its id until then.
+model Sale {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  tenantId      String     @map("tenant_id") @db.Uuid
+  branchId      String     @map("branch_id") @db.Uuid
+  status        SaleStatus @default(COMPLETED)
+  subtotal      Decimal    @db.Decimal(14, 2)
+  discountTotal Decimal    @default(0) @map("discount_total") @db.Decimal(14, 2)
+  total         Decimal    @db.Decimal(14, 2)
+  createdBy     String?    @map("created_by") @db.Uuid
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines  SaleLine[]
+
+  @@unique([id, tenantId])
+  @@index([tenantId, createdAt])
+  @@index([branchId, createdAt])
+  @@map("sale")
+}
+
+/// One line of a sale. The unit price is copied from the product at the time of sale, so the line
+/// still reads correctly after the product's price changes.
+model SaleLine {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  tenantId  String  @map("tenant_id") @db.Uuid
+  saleId    String  @map("sale_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  quantity  Decimal @db.Decimal(14, 3)
+  unitPrice Decimal @map("unit_price") @db.Decimal(14, 4)
+  discount  Decimal @default(0) @db.Decimal(14, 2)
+  lineTotal Decimal @map("line_total") @db.Decimal(14, 2)
+
+  sale    Sale    @relation(fields: [saleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, saleId])
+  @@map("sale_line")
 }
