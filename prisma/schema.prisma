@@ -68,8 +68,35 @@ model BusinessTenant {
   roles       Role[]
   auditLogs   AuditLog[]
   products    Product[]
+  customers   Customer[]
 
   @@map("business_tenant")
+}
+
+/// A customer of one business. Tenant-scoped and never shared between businesses, which is the
+/// proposed default recorded in docs/data-model.md: sharing a person between tenants would move
+/// personal data across tenants.
+///
+/// The phone is the identity a pharmacy actually uses at the counter, so it is unique per tenant. The
+/// same person can be a customer of two pharmacies, which is why the uniqueness is per tenant and not
+/// global.
+model Customer {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  phone     String
+  email     String?
+  note      String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, phone])
+  // Composite key target, so a child row can reference a customer together with its tenant.
+  @@unique([id, tenantId])
+  @@index([tenantId, name])
+  @@map("customer")
 }
 
 /// A physical branch of one business. Branch-scoped.
@@ -260,17 +287,17 @@ model Product {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant   BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  medicine Medicine?      @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  tenant         BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  medicine       Medicine?       @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  stockItems     StockItem[]
+  stockBatches   StockBatch[]
+  stockMovements StockMovement[]
+  saleLines      SaleLine[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, barcode])
   // Composite key target, so a child row can reference a product together with its tenant.
   @@unique([id, tenantId])
-  stockItems    StockItem[]
-  stockBatches  StockBatch[]
-  stockMovements StockMovement[]
-  saleLines      SaleLine[]
   @@map("product")
 }
 
@@ -314,8 +341,8 @@ model StockBatch {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch   Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  product  Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  branch    Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product   Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
   movements StockMovement[]
 
   @@unique([branchId, productId, batchNumber])

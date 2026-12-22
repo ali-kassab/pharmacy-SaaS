@@ -1857,3 +1857,61 @@ runs inside the tenant transaction, so RLS still applies.
 unfinished task in the approved phase is the customers module: a tenant customer record with a name and
 a phone, which a sale will later point at and which the CRM and prescriptions sections both build on.
 It needs no open decision.
+
+## Cycle 22: 22 December 2026, 13:40-14:10 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-022, the customer schema
+
+**Why this task.** The data model puts `Customer` at tenant level: a person belongs to one pharmacy and
+is never shared, because sharing would move personal data across tenants. Sales, prescriptions and the
+CRM all point at a customer, so the table comes before the endpoint.
+
+**Scope completed:** the `customer` table. Tenant-scoped, RLS-protected like the rest of the tenant
+schema, with the phone unique per tenant and a composite `(id, tenant_id)` key so a later row can
+reference a customer together with its tenant. Name and phone are required, email and note optional.
+
+The phone is the identity a pharmacy uses at the counter, so it is unique inside one business and not
+globally: the same person can be a customer of two pharmacies, and a test proves both halves of that.
+
+**Files changed:**
+
+| File                                                      | Purpose                                                                      |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `prisma/schema.prisma`                                    | `Customer` model and the tenant relation                                     |
+| `prisma/migrations/20261222113935_customer/migration.sql` | Table, indexes, composite key, RLS policy                                    |
+| `test/integration/customer.spec.ts`                       | Five tests: record, phone uniqueness, cross-tenant phone, isolation, refusal |
+| `PROGRESS.md`                                             | This entry                                                                   |
+
+**Acceptance criteria status:**
+
+| Criterion                           | Status | Evidence                                                   |
+| ----------------------------------- | ------ | ---------------------------------------------------------- |
+| A customer can be recorded          | Met    | Created with name, phone and email inside the tenant scope |
+| One customer per phone per business | Met    | Second row with the same phone is refused                  |
+| The same phone in another business  | Met    | Tenant B creates the same number successfully              |
+| Tenant isolation                    | Met    | Tenant B sees none of tenant A's customers                 |
+| No row written for another tenant   | Met    | Row-level security error                                   |
+| Checks green                        | Met    | See below                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                              | Result                      |
+| ---------------------------------------------------- | --------------------------- |
+| `npx prisma validate`, `npx prisma format`           | Valid, formatted            |
+| `npx prisma migrate dev --name customer`             | Applied, client generated   |
+| `npm run test`                                       | 16 suites, 146 tests passed |
+| `npm run test:integration`                           | 15 suites, 123 tests passed |
+| `npm run lint`, `typecheck`, `format:check`, `build` | Clean                       |
+
+**Blockers / risks:**
+
+1. **No endpoint yet.** The customers module is the next task.
+2. **No consent record.** `CustomerConsent` is in the data model and not built; section 8's CRM rules on
+   contacting a customer need it before any messaging exists.
+3. **No deduplication beyond the phone.** Two rows for one person with different numbers are possible,
+   which is a merge problem for a later task.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-023, the customers module: create, list, read and update a customer through the API.
