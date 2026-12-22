@@ -630,4 +630,58 @@ describe('sales module (integration)', () => {
 
     await owner.customer.delete({ where: { id: foreign.id } });
   });
+
+  it('shows what one customer bought, newest first, with the branch', async () => {
+    const customer = await request(app.getHttpServer())
+      .post('/customers')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ name: `History ${suffix}`, phone: `+2015${suffix.replace(/\D/g, '').slice(0, 7)}` });
+    expect(customer.status).toBe(201);
+
+    await receive(brufen, '5.000');
+    const first = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '1' }],
+      customerId: customer.body.data.id,
+    });
+    expect(first.status).toBe(201);
+    const second = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '2' }],
+      customerId: customer.body.data.id,
+    });
+    expect(second.status).toBe(201);
+
+    // a walk-in sale in the same branch must not appear in the customer's history
+    const walkIn = await sell(branchA, { lines: [{ productId: brufen, quantity: '1' }] });
+    expect(walkIn.status).toBe(201);
+
+    const response = await read(`/customers/${customer.body.data.id}/sales`);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as { id: string; branchName: string; total: string }[];
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.id)).toEqual([second.body.data.id, first.body.data.id]);
+    expect(rows[0].branchName).toBe('Main');
+    expect(rows[0].total).toBe('20.00');
+  });
+
+  it('answers 404 for the history of a customer in another pharmacy', async () => {
+    const foreign = await owner.customer.create({
+      data: { tenantId: tenantB, name: `Elsewhere ${suffix}`, phone: `+2016${suffix}` },
+    });
+
+    const response = await read(`/customers/${foreign.id}/sales`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/Customer not found/);
+
+    await owner.customer.delete({ where: { id: foreign.id } });
+  });
+
+  it('refuses a customer id that is not a UUID', async () => {
+    const response = await read('/customers/not-a-uuid/sales');
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('customerId must be a UUID');
+  });
 });

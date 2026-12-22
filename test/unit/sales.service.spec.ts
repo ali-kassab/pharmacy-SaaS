@@ -630,4 +630,69 @@ describe('SalesService', () => {
       ).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('byCustomer', () => {
+    function byCustomerTx(findMany: jest.Mock, customer: unknown = { id: 'customer-1' }) {
+      return baseTx({
+        customer: { findFirst: jest.fn().mockResolvedValue(customer) },
+        sale: { findMany, create: jest.fn(), findFirst: jest.fn(), aggregate: jest.fn() },
+      });
+    }
+
+    it('returns what one customer bought, with the branch name', async () => {
+      const findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'sale-2',
+          branchId: BRANCH,
+          status: 'COMPLETED',
+          subtotal: new Prisma.Decimal('54.70'),
+          discountTotal: new Prisma.Decimal('0'),
+          total: new Prisma.Decimal('54.70'),
+          createdAt: new Date('2026-12-22T09:00:00Z'),
+          branch: { name: 'Main' },
+          _count: { lines: 1 },
+        },
+      ]);
+      const { service } = serviceWith(byCustomerTx(findMany));
+
+      const rows = await service.byCustomer(TENANT, 'customer-1', {});
+
+      expect(rows).toEqual([
+        {
+          id: 'sale-2',
+          branchId: BRANCH,
+          branchName: 'Main',
+          status: 'COMPLETED',
+          subtotal: '54.70',
+          discountTotal: '0.00',
+          total: '54.70',
+          createdAt: new Date('2026-12-22T09:00:00Z'),
+          lineCount: 1,
+        },
+      ]);
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT, customerId: 'customer-1', status: 'COMPLETED' },
+          orderBy: { createdAt: 'desc' },
+        }),
+      );
+    });
+
+    it('applies the window the caller gave', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const { service } = serviceWith(byCustomerTx(findMany));
+
+      await service.byCustomer(TENANT, 'customer-1', { from: '2026-12-22', to: '2026-12-22' });
+
+      const args = findMany.mock.calls[0][0];
+      expect(args.where.createdAt.gte.toISOString()).toBe('2026-12-21T22:00:00.000Z');
+      expect(args.where.createdAt.lt.toISOString()).toBe('2026-12-22T22:00:00.000Z');
+    });
+
+    it('refuses a customer that is not in this pharmacy', async () => {
+      const { service } = serviceWith(byCustomerTx(jest.fn(), null));
+
+      await expect(service.byCustomer(TENANT, 'customer-9', {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

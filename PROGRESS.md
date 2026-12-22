@@ -2061,3 +2061,70 @@ customers.
 
 **Next task:** T-025, customer history: `GET /customers/:id/sales`, the sales of one customer with the
 branch and the total, which is what the CRM screen shows. It needs no open decision.
+
+## Cycle 25: 22 December 2026, 19:48-20:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-025, customer history
+
+**Why this task.** The sale now knows its customer, so the question the CRM screen asks can be answered:
+what has this person bought, where, and for how much.
+
+**Scope completed:** `GET /customers/:customerId/sales`. The completed sales of one customer, newest
+first, each with the branch name, the totals and the line count, bounded by the same `limit` and date
+window as the rest of the sales readings. The customer is checked first, so a customer from another
+pharmacy reads as a plain `404` rather than an empty list that would confirm the id exists somewhere. A
+customer id that is not a UUID is a `400`.
+
+The route sits in the sales module rather than the customers module, because the query is over the sale
+table and belongs with the other sales readings. The controller is separate from `SalesController` so the
+route path can be the customer's.
+
+**Files changed:**
+
+| File                                     | Purpose                                                      |
+| ---------------------------------------- | ------------------------------------------------------------ |
+| `src/sales/sales.service.ts`             | `byCustomer`: the query, the customer check, the branch name |
+| `src/sales/customer-sales.controller.ts` | `GET /customers/:customerId/sales`                           |
+| `src/sales/sales.module.ts`              | Registers the second controller                              |
+| `test/unit/sales.service.spec.ts`        | Three tests: rows and branch, the window, another pharmacy   |
+| `test/integration/sales-module.spec.ts`  | Three tests over HTTP against PostgreSQL                     |
+| `PROGRESS.md`                            | This entry                                                   |
+
+**Acceptance criteria status:**
+
+| Criterion                                  | Status | Evidence                                         |
+| ------------------------------------------ | ------ | ------------------------------------------------ |
+| One customer's sales, newest first         | Met    | Two sales, returned in reverse order of creation |
+| The branch is named                        | Met    | `branchName` reads `Main`                        |
+| Walk-in sales are not in it                | Met    | A third sale in the same branch does not appear  |
+| The same window rule as the other readings | Met    | A plain date is the Cairo day                    |
+| Another pharmacy's customer is refused     | Met    | `404 Customer not found`                         |
+| A malformed id is a validation error       | Met    | `400 customerId must be a UUID`                  |
+| Checks green                               | Met    | See below                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 18 suites, 172 tests passed |
+| `npm run test:integration` | 16 suites, 138 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method, one controller, one module line, two test files extended
+and this entry. No migration, no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **Voided sales are hidden from the history.** Correct for revenue, arguable for a CRM: a customer may
+   want to see that a sale was voided. That is a display decision for the screen task.
+2. **No paging.** Same limit and the same missing cursor as the other list endpoints.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-026, the audit trail of one record: `GET /audit/:entityType/:entityId`, so a manager can
+see who changed a product's price or a customer's record and when. It reads the append-only table that
+already exists and needs no open decision.

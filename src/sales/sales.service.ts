@@ -53,6 +53,18 @@ export interface SaleSummaryView {
   lineCount: number;
 }
 
+export interface CustomerSaleView {
+  id: string;
+  branchId: string;
+  branchName: string;
+  status: string;
+  subtotal: string;
+  discountTotal: string;
+  total: string;
+  createdAt: Date;
+  lineCount: number;
+}
+
 export interface SaleView {
   id: string;
   branchId: string;
@@ -290,6 +302,72 @@ export class SalesService {
         gross: new Prisma.Decimal(row.gross).toFixed(2),
         discounts: new Prisma.Decimal(row.discounts).toFixed(2),
         net: new Prisma.Decimal(row.net).toFixed(2),
+      }));
+    });
+  }
+
+  /**
+   * What one customer bought, newest first, with the branch each sale happened at.
+   *
+   * The customer is checked first, so a customer from another pharmacy reads as a plain not-found
+   * rather than an empty list that would confirm the id exists somewhere.
+   */
+  async byCustomer(
+    tenantId: string,
+    customerId: string,
+    query: unknown,
+  ): Promise<CustomerSaleView[]> {
+    const { from, until, limit } = parseListSalesQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, tenantId },
+        select: { id: true },
+      });
+      if (!customer) {
+        throw new NotFoundException('Customer not found');
+      }
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const rows = await tx.sale.findMany({
+        where: {
+          tenantId,
+          customerId,
+          status: 'COMPLETED',
+          ...(from || until ? { createdAt } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          branchId: true,
+          status: true,
+          subtotal: true,
+          discountTotal: true,
+          total: true,
+          createdAt: true,
+          branch: { select: { name: true } },
+          _count: { select: { lines: true } },
+        },
+      });
+
+      return rows.map((row) => ({
+        id: row.id,
+        branchId: row.branchId,
+        branchName: row.branch.name,
+        status: row.status,
+        subtotal: row.subtotal.toFixed(2),
+        discountTotal: row.discountTotal.toFixed(2),
+        total: row.total.toFixed(2),
+        createdAt: row.createdAt,
+        lineCount: row._count.lines,
       }));
     });
   }
