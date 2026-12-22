@@ -2198,3 +2198,76 @@ entry. No migration, no dependency, no secret.
 **Next task:** T-027, the stock side of the audit: `GET /branches/:branchId/stock/movements`, the
 append-only movement log for a branch with an optional product filter, which is what a stock
 reconciliation screen shows and what an expiry review reads. No open decision needed.
+
+## Cycle 27: 23 December 2026, 01:49-02:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-027, the stock movement log
+
+**Why this task.** The movement log has been written since cycle 12 and never read. It is the record a
+shelf reconciliation depends on: the sum of its rows must equal the quantity on hand, and a row can never
+be edited or removed. Without a read endpoint that check needs a database console.
+
+**Scope completed:** `GET /branches/:branchId/stock/movements`. The append-only log of one branch, newest
+first, each entry with the product name, the quantity delta, the reason, the batch when there was one, the
+reference that caused it and the time. Optional product filter and date window, and a page size of 100 by
+default and 500 at most, larger than the other lists because a reconciliation reads the log in bulk and the
+entries are small.
+
+The date window parsing moved into `src/common/date-window.ts` in this cycle, because the sales readings
+and the stock log now need the same rules and a second copy would drift. `sales-query.dto.ts` re-exports it,
+so nothing else changed, and its thirteen existing tests still pass.
+
+**Files changed:**
+
+| File                                    | Purpose                                                 |
+| --------------------------------------- | ------------------------------------------------------- |
+| `src/common/date-window.ts`             | The shared window and limit parsing, moved out of sales |
+| `src/sales/sales-query.dto.ts`          | Now a thin wrapper over the shared parsing              |
+| `src/stock/stock-query.dto.ts`          | Product filter, window and limit for the log            |
+| `src/stock/stock.service.ts`            | `movements`: the tenant-scoped read                     |
+| `src/stock/stock.controller.ts`         | `GET /branches/:branchId/stock/movements`               |
+| `test/unit/stock-query.dto.spec.ts`     | Six parsing tests                                       |
+| `test/unit/stock.service.spec.ts`       | Four service tests                                      |
+| `test/integration/stock-module.spec.ts` | Three tests over HTTP against PostgreSQL                |
+| `PROGRESS.md`                           | This entry                                              |
+
+**Acceptance criteria status:**
+
+| Criterion                            | Status | Evidence                                         |
+| ------------------------------------ | ------ | ------------------------------------------------ |
+| The log is readable, newest first    | Met    | Entries with product names and reasons           |
+| A product filter works               | Met    | Every returned row carries the requested product |
+| A day window works                   | Met    | A day in 2020 returns nothing                    |
+| A malformed filter is refused        | Met    | `400 productId must be a UUID`                   |
+| Another pharmacy cannot read the log | Met    | `404 Branch not found`                           |
+| The shared window keeps working      | Met    | Sales query tests unchanged and green            |
+| Checks green                         | Met    | See below                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 21 suites, 191 tests passed |
+| `npm run test:integration` | 17 suites, 146 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two new source files, one shared module moved, two source files extended,
+three test files, this entry. No migration, no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **No batch-level view.** The log carries a batch id when a receipt created one, but the batch quantity
+   is not reconciled against its movements anywhere. An expiry review will want that.
+2. **The sum check is not enforced by the database.** Nothing prevents a bug from writing a movement that
+   disagrees with the item quantity; only the service keeps them together. A periodic reconciliation job
+   would catch it and does not exist.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-028, the expiry report: `GET /branches/:branchId/stock/batches?expiring=YYYY-MM-DD`, the
+batches at a branch with their expiry dates and quantities, oldest expiry first, which is the shelf check a
+pharmacy runs weekly. No open decision needed.

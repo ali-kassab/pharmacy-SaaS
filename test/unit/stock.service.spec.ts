@@ -241,4 +241,83 @@ describe('StockService.transfer', () => {
       data: expect.objectContaining({ reason: 'TRANSFER_IN', branchId: TO_BRANCH }),
     });
   });
+
+  describe('movements', () => {
+    function movementsTx(findMany: jest.Mock) {
+      return baseTx({
+        stockMovement: { create: jest.fn(), findMany },
+      });
+    }
+
+    it('returns the branch log newest first with the product name', async () => {
+      const findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'movement-2',
+          productId: PRODUCT,
+          batchId: null,
+          quantityDelta: new Prisma.Decimal('-2'),
+          reason: 'SALE',
+          referenceType: 'sale',
+          referenceId: 'sale-1',
+          createdAt: new Date('2026-12-22T10:00:00Z'),
+          product: { name: 'Panadol' },
+        },
+      ]);
+      const service = serviceWith(movementsTx(findMany));
+
+      const rows = await service.movements(TENANT, BRANCH, {});
+
+      expect(rows).toEqual([
+        {
+          id: 'movement-2',
+          productId: PRODUCT,
+          productName: 'Panadol',
+          batchId: null,
+          quantityDelta: '-2.000',
+          reason: 'SALE',
+          referenceType: 'sale',
+          referenceId: 'sale-1',
+          createdAt: new Date('2026-12-22T10:00:00Z'),
+        },
+      ]);
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT, branchId: BRANCH },
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+        }),
+      );
+    });
+
+    it('filters by product when asked', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(movementsTx(findMany));
+
+      await service.movements(TENANT, BRANCH, { productId: PRODUCT });
+
+      expect(findMany.mock.calls[0][0].where).toEqual({
+        tenantId: TENANT,
+        branchId: BRANCH,
+        productId: PRODUCT,
+      });
+    });
+
+    it('applies the window', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(movementsTx(findMany));
+
+      await service.movements(TENANT, BRANCH, { from: '2026-12-22', to: '2026-12-22' });
+
+      const where = findMany.mock.calls[0][0].where;
+      expect(where.createdAt.gte.toISOString()).toBe('2026-12-21T22:00:00.000Z');
+      expect(where.createdAt.lt.toISOString()).toBe('2026-12-22T22:00:00.000Z');
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const service = serviceWith(tx);
+
+      await expect(service.movements(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

@@ -1,7 +1,20 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseMovementsQuery } from './stock-query.dto';
 import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
+
+export interface MovementView {
+  id: string;
+  productId: string;
+  productName: string;
+  batchId: string | null;
+  quantityDelta: string;
+  reason: string;
+  referenceType: string | null;
+  referenceId: string | null;
+  createdAt: Date;
+}
 
 export interface StockView {
   productId: string;
@@ -43,6 +56,62 @@ export class StockService {
         unit: row.product.unit,
         quantity: row.quantity.toFixed(3),
         updatedAt: row.updatedAt,
+      }));
+    });
+  }
+
+  /**
+   * The append-only movement log of one branch, newest first.
+   *
+   * This is the record a reconciliation reads: the sum of these rows must equal the quantity on the
+   * shelf, and a row can never be edited or removed, only added.
+   */
+  async movements(tenantId: string, branchId: string, query: unknown): Promise<MovementView[]> {
+    const { from, until, limit, productId } = parseMovementsQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const rows = await tx.stockMovement.findMany({
+        where: {
+          tenantId,
+          branchId,
+          ...(productId === undefined ? {} : { productId }),
+          ...(from || until ? { createdAt } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          productId: true,
+          batchId: true,
+          quantityDelta: true,
+          reason: true,
+          referenceType: true,
+          referenceId: true,
+          createdAt: true,
+          product: { select: { name: true } },
+        },
+      });
+
+      return rows.map((row) => ({
+        id: row.id,
+        productId: row.productId,
+        productName: row.product.name,
+        batchId: row.batchId,
+        quantityDelta: row.quantityDelta.toFixed(3),
+        reason: row.reason,
+        referenceType: row.referenceType,
+        referenceId: row.referenceId,
+        createdAt: row.createdAt,
       }));
     });
   }

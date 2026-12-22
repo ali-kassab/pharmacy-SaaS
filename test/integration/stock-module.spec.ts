@@ -278,4 +278,63 @@ describe('stock module (integration)', () => {
 
     expect(response.status).toBe(409);
   });
+
+  it('reads the branch movement log newest first', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as {
+      productId: string;
+      productName: string;
+      quantityDelta: string;
+      reason: string;
+    }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => typeof row.productName === 'string')).toBe(true);
+    expect(rows.some((row) => row.reason === 'RECEIPT')).toBe(true);
+  });
+
+  it('filters the log by product and by day', async () => {
+    const byProduct = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements?productId=${productA}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(byProduct.status).toBe(200);
+    expect(
+      (byProduct.body.data as { productId: string }[]).every((row) => row.productId === productA),
+    ).toBe(true);
+
+    const today = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements?from=2026-12-22&to=2026-12-22`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(today.status).toBe(200);
+
+    const old = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements?from=2020-01-01&to=2020-01-01`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(old.status).toBe(200);
+    expect(old.body.data).toEqual([]);
+  });
+
+  it('refuses a malformed product filter and keeps another pharmacy out', async () => {
+    const malformed = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements?productId=panadol`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.message).toContain('productId must be a UUID');
+
+    const foreign = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/movements`)
+      .set('x-dev-user-id', memberOfB)
+      .set('x-tenant-id', tenantB);
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.message).toMatch(/Branch not found/);
+  });
 });

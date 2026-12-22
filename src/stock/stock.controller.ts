@@ -1,7 +1,17 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { StockService, StockView } from './stock.service';
+import { MovementView, StockService, StockView } from './stock.service';
 
 /** Stock at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/stock')
@@ -23,6 +33,15 @@ export class StockController {
     @Param('branchId') branchId: string,
   ): Promise<{ data: StockView[] }> {
     return { data: await this.stock.list(this.context(request).tenantId, branchId) };
+  }
+
+  @Get('movements')
+  async movements(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: MovementView[] }> {
+    return { data: await this.stock.movements(this.context(request).tenantId, branchId, query) };
   }
 
   @Post('receive')
