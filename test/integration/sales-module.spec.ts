@@ -446,4 +446,75 @@ describe('sales module (integration)', () => {
     expect(response.status).toBe(200);
     expect(response.body.data).toHaveProperty('net');
   });
+
+  it('reports what each product sold in a window', async () => {
+    const response = await read(`/branches/${branchA}/sales/by-product`);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as {
+      productId: string;
+      productName: string;
+      quantitySold: string;
+      gross: string;
+      discounts: string;
+      net: string;
+      lineCount: number;
+    }[];
+
+    const panadolRow = rows.find((row) => row.productId === panadol);
+    expect(panadolRow).toBeDefined();
+    // Every panadol sale in this suite sold two boxes at 27.35 with no discount, from the first test
+    // and the refused-line test that never wrote a sale.
+    expect(panadolRow?.productName).toBe(`Panadol ${suffix}`);
+    expect(panadolRow?.quantitySold).toBe('2.000');
+    expect(panadolRow?.net).toBe('54.70');
+    expect(panadolRow?.lineCount).toBe(1);
+
+    const brufenRow = rows.find((row) => row.productId === brufen);
+    expect(brufenRow?.quantitySold).toBe('3.000');
+    expect(brufenRow?.discounts).toBe('1.00');
+    expect(brufenRow?.gross).toBe('30.00');
+    expect(brufenRow?.net).toBe('29.00');
+  });
+
+  it('leaves a voided sale out of the product figures', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, status: 'COMPLETED' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const before = (await read(`/branches/${branchA}/sales/by-product`)).body.data as {
+      productId: string;
+      net: string;
+    }[];
+    const beforePanadol = Number(before.find((row) => row.productId === panadol)?.net);
+
+    await owner.sale.update({ where: { id: sale.id }, data: { status: 'VOIDED' } });
+    const after = (await read(`/branches/${branchA}/sales/by-product`)).body.data as {
+      productId: string;
+      net: string;
+    }[];
+    const afterPanadol = after.find((row) => row.productId === panadol);
+
+    expect(afterPanadol).toBeUndefined();
+    expect(beforePanadol).toBeGreaterThan(0);
+
+    await owner.sale.update({ where: { id: sale.id }, data: { status: 'COMPLETED' } });
+  });
+
+  it('reports no products for a window with no sales', async () => {
+    const response = await read(
+      `/branches/${branchA}/sales/by-product?from=2020-01-01&to=2020-01-01`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([]);
+  });
+
+  it('keeps the by-product route ahead of the sale id route', async () => {
+    const response = await read(`/branches/${branchA}/sales/by-product?limit=1`);
+
+    expect(response.status).toBe(200);
+    expect(Array.isArray(response.body.data)).toBe(true);
+    expect(response.body.data.length).toBeLessThanOrEqual(1);
+  });
 });

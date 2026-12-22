@@ -14,6 +14,16 @@ export interface SaleLineView {
   lineTotal: string;
 }
 
+export interface ProductSalesView {
+  productId: string;
+  productName: string;
+  quantitySold: string;
+  gross: string;
+  discounts: string;
+  net: string;
+  lineCount: number;
+}
+
 export interface SalesSummaryView {
   count: number;
   gross: string;
@@ -159,6 +169,70 @@ export class SalesService {
         from: from ?? null,
         until: until ?? null,
       };
+    });
+  }
+
+  /**
+   * What each product sold in a window, which is what the reports section calls product movement.
+   *
+   * The gross of a line is its net plus its discount, because a line stores exactly those two, so the
+   * figure stays in the database's own arithmetic rather than being recomputed here from a quantity
+   * and a price that may have changed since.
+   */
+  async byProduct(tenantId: string, branchId: string, query: unknown): Promise<ProductSalesView[]> {
+    const { from, until, limit } = parseListSalesQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const grouped = await tx.saleLine.groupBy({
+        by: ['productId'],
+        where: {
+          tenantId,
+          sale: {
+            branchId,
+            status: 'COMPLETED',
+            ...(from || until ? { createdAt } : {}),
+          },
+        },
+        _sum: { quantity: true, discount: true, lineTotal: true },
+        _count: { _all: true },
+        orderBy: { _sum: { lineTotal: 'desc' } },
+        take: limit,
+      });
+
+      if (grouped.length === 0) {
+        return [];
+      }
+
+      const products = await tx.product.findMany({
+        where: { tenantId, id: { in: grouped.map((row) => row.productId) } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(products.map((product) => [product.id, product.name]));
+      const zero = new Prisma.Decimal(0);
+
+      return grouped.map((row) => {
+        const net = row._sum.lineTotal ?? zero;
+        const discounts = row._sum.discount ?? zero;
+        return {
+          productId: row.productId,
+          productName: names.get(row.productId) ?? '',
+          quantitySold: (row._sum.quantity ?? zero).toFixed(3),
+          gross: net.plus(discounts).toFixed(2),
+          discounts: discounts.toFixed(2),
+          net: net.toFixed(2),
+          lineCount: row._count._all,
+        };
+      });
     });
   }
 

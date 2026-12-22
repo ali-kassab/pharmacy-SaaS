@@ -1695,3 +1695,82 @@ extended, this entry. No dependency, no migration, no schema change, no secret.
 **Next task:** T-020, per-product sales figures for a window: quantity sold, gross and net per product
 for a branch, which is what "product movement" in the reports section needs. It reads the same window
 rule and needs no open decision.
+
+## Cycle 20: 22 December 2026, 07:44-08:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-020, product movement
+
+**Why this task.** The reports section of the specification asks for product movement: what sold, how
+much of it, and what it came to. It is the same shape as the summary, grouped by product instead of
+totalled, and it needs no decision that is still open.
+
+**Scope completed:** `GET /branches/:branchId/sales/by-product`. For a window it returns, per product,
+the quantity sold, the gross before discounts, the discounts, the net and how many lines carried it,
+largest net first, bounded by the same `limit` as the list (default 50, maximum 200). A window with no
+sales returns an empty list rather than an error.
+
+The gross is the net plus the discounts, read from the stored line totals rather than recomputed from
+quantity times today's price. That matters: a product's price can change after a sale, and a report
+that multiplied the old quantity by the new price would quietly disagree with the till.
+
+Voided sales are left out here for the same reason as the summary, and a test sets a sale to voided and
+shows the product disappear from the figures. The route is declared before `:id`, so `by-product` is not
+read as a sale id; a test pins that too.
+
+**Files changed:**
+
+| File                                    | Purpose                                                             |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| `src/sales/sales.service.ts`            | `byProduct`: grouped sums, product names, exact money               |
+| `src/sales/sales.controller.ts`         | `GET /branches/:branchId/sales/by-product`, before `:id`            |
+| `test/unit/sales.service.spec.ts`       | Four tests: sums and names, empty window, missing discount, scoping |
+| `test/integration/sales-module.spec.ts` | Four tests over HTTP: figures, voided sales, empty window, routing  |
+| `PROGRESS.md`                           | This entry                                                          |
+
+**Acceptance criteria status:**
+
+| Criterion                          | Status | Evidence                                                        |
+| ---------------------------------- | ------ | --------------------------------------------------------------- |
+| Quantity, gross, discounts and net | Met    | Panadol two boxes, `54.70` net; Brufen three, `1.00` discount   |
+| Gross read from stored lines       | Met    | Gross equals net plus discount, not quantity times a price      |
+| Voided sales excluded              | Met    | The product disappears once its only sale is voided             |
+| Empty window returns an empty list | Met    | `[]` with `200`                                                 |
+| Same window rule as the list       | Met    | Reuses the window parsing, plain date is the Cairo day          |
+| `by-product` is not read as an id  | Met    | `200` on `/sales/by-product`                                    |
+| Tenant and branch scoping          | Met    | Branch check inside the tenant transaction, line filter by sale |
+| Checks green                       | Met    | See below                                                       |
+| Exactly one commit                 | Met    | One commit on `main` for this task                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 16 suites, 139 tests passed |
+| `npm run test:integration` | 14 suites, 114 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test suites extended, this entry. No
+dependency, no migration, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **Returns do not exist, so quantity sold is gross of returns.** Once a return exists, this figure has
+   to subtract it or it will overstate what left the shelf.
+2. **The figures are per product, not per batch.** A pharmacy tracking expiry will want the batch, which
+   is a different grouping and a later task.
+3. **No profit figure.** Cost price is not on the product yet, so estimated profit, which the reports
+   section asks for, needs a purchasing task to record what stock cost.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-021, the first end-to-end flow the specification names for a new pharmacy: a branch
+sales report per day, one row per Cairo day with count and net, which is what a manager reads in the
+morning. It reuses the window rule and the completed-only rule, and needs no open decision.

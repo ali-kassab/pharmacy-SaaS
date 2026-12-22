@@ -442,4 +442,91 @@ describe('SalesService', () => {
       await expect(service.summary(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('byProduct', () => {
+    function byProductTx(groupBy: jest.Mock, findMany: jest.Mock) {
+      return baseTx({
+        saleLine: { createMany: jest.fn(), groupBy },
+        product: { findMany },
+      });
+    }
+
+    it('sums what each product sold and reads the names', async () => {
+      const groupBy = jest.fn().mockResolvedValue([
+        {
+          productId: PRODUCT,
+          _sum: {
+            quantity: new Prisma.Decimal('3.5'),
+            discount: new Prisma.Decimal('1.00'),
+            lineTotal: new Prisma.Decimal('94.72'),
+          },
+          _count: { _all: 2 },
+        },
+      ]);
+      const findMany = jest.fn().mockResolvedValue([{ id: PRODUCT, name: 'Panadol' }]);
+      const { service } = serviceWith(byProductTx(groupBy, findMany));
+
+      const rows = await service.byProduct(TENANT, BRANCH, {
+        from: '2026-12-21',
+        to: '2026-12-21',
+      });
+
+      expect(rows).toEqual([
+        {
+          productId: PRODUCT,
+          productName: 'Panadol',
+          quantitySold: '3.500',
+          gross: '95.72',
+          discounts: '1.00',
+          net: '94.72',
+          lineCount: 2,
+        },
+      ]);
+      const args = groupBy.mock.calls[0][0];
+      expect(args.where.sale).toEqual({
+        branchId: BRANCH,
+        status: 'COMPLETED',
+        createdAt: {
+          gte: new Date('2026-12-20T22:00:00.000Z'),
+          lt: new Date('2026-12-21T22:00:00.000Z'),
+        },
+      });
+    });
+
+    it('returns nothing, and asks for no names, when nothing sold', async () => {
+      const groupBy = jest.fn().mockResolvedValue([]);
+      const findMany = jest.fn();
+      const { service } = serviceWith(byProductTx(groupBy, findMany));
+
+      expect(await service.byProduct(TENANT, BRANCH, {})).toEqual([]);
+      expect(findMany).not.toHaveBeenCalled();
+    });
+
+    it('reports zero rather than null for a product with no discount', async () => {
+      const groupBy = jest.fn().mockResolvedValue([
+        {
+          productId: PRODUCT,
+          _sum: {
+            quantity: new Prisma.Decimal('1'),
+            discount: null,
+            lineTotal: new Prisma.Decimal('10.00'),
+          },
+          _count: { _all: 1 },
+        },
+      ]);
+      const findMany = jest.fn().mockResolvedValue([{ id: PRODUCT, name: 'Panadol' }]);
+      const { service } = serviceWith(byProductTx(groupBy, findMany));
+
+      const rows = await service.byProduct(TENANT, BRANCH, {});
+
+      expect(rows[0]).toMatchObject({ discounts: '0.00', gross: '10.00', net: '10.00' });
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const { service } = serviceWith(tx);
+
+      await expect(service.byProduct(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

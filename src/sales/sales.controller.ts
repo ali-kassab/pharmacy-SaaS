@@ -12,7 +12,13 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { SaleSummaryView, SaleView, SalesService, SalesSummaryView } from './sales.service';
+import {
+  ProductSalesView,
+  SaleSummaryView,
+  SaleView,
+  SalesService,
+  SalesSummaryView,
+} from './sales.service';
 
 /** Sales at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/sales')
@@ -44,6 +50,15 @@ export class SalesController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: SalesSummaryView }> {
     return { data: await this.sales.summary(this.context(request).tenantId, branchId, query) };
+  }
+
+  @Get('by-product')
+  async byProduct(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: ProductSalesView[] }> {
+    return { data: await this.sales.byProduct(this.context(request).tenantId, branchId, query) };
   }
 
   @Get(':id')
