@@ -4,6 +4,7 @@ import { configuration } from './config/configuration';
 import { validateEnvironment } from './config/env.validation';
 import { AuditModule } from './audit/audit.module';
 import { BranchesModule } from './branches/branches.module';
+import { CustomersModule } from './customers/customers.module';
 import { ProductsModule } from './products/products.module';
 import { SalesModule } from './sales/sales.module';
 import { StockModule } from './stock/stock.module';
@@ -28,6 +29,7 @@ import { PrismaModule } from './prisma/prisma.module';
     TenantModule,
     BranchesModule,
     ProductsModule,
+    CustomersModule,
     StockModule,
     SalesModule,
     HealthModule,

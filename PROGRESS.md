@@ -1915,3 +1915,81 @@ globally: the same person can be a customer of two pharmacies, and a test proves
 4. **D2, D3, D4 and the class-validator approval are unchanged.**
 
 **Next task:** T-023, the customers module: create, list, read and update a customer through the API.
+
+## Cycle 23: 22 December 2026, 14:05-14:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-023, the customers module
+
+**Why this task.** The customer table had no writer. This makes a customer usable through the API, which
+is what a sale, a prescription and the CRM will point at.
+
+**Scope completed:** `GET /customers`, `GET /customers/:id`, `POST /customers` and `PATCH /customers/:id`.
+A customer carries a name and a phone, and optionally an email and a note. The phone is the identity the
+counter uses, so a second customer with the same number in the same pharmacy is a `409`, while another
+pharmacy may keep the same number without knowing about this one.
+
+The audit log records that a customer was created or corrected, and which fields changed, but never the
+phone, the email or the note: the audit log is not a second copy of the CRM, and personal data does not
+belong in a table that cannot be edited. A test asserts the phone number appears nowhere in the audit
+entries.
+
+Validation stays hand-written, in the same style as branches, products and stock: the phone refuses
+letters and too few digits without pretending to validate a numbering plan, and the email check refuses
+obvious rubbish rather than attempting the full grammar.
+
+**Files changed:**
+
+| File                                        | Purpose                                                 |
+| ------------------------------------------- | ------------------------------------------------------- |
+| `src/customers/customers.dto.ts`            | Create and update validation                            |
+| `src/customers/customers.service.ts`        | List, read, create, update, conflict translation, audit |
+| `src/customers/customers.controller.ts`     | The four routes, with a UUID check on the id            |
+| `src/customers/customers.module.ts`         | Module wiring                                           |
+| `src/app.module.ts`                         | Registers `CustomersModule`                             |
+| `test/unit/customers.dto.spec.ts`           | Eleven parsing tests                                    |
+| `test/unit/customers.service.spec.ts`       | Six service tests, including the audit shape            |
+| `test/integration/customers-module.spec.ts` | Nine tests over HTTP against PostgreSQL                 |
+| `PROGRESS.md`                               | This entry                                              |
+
+**Acceptance criteria status:**
+
+| Criterion                               | Status | Evidence                                                              |
+| --------------------------------------- | ------ | --------------------------------------------------------------------- |
+| A customer can be created               | Met    | `201` with the stored fields                                          |
+| One customer per phone per pharmacy     | Met    | Second row is `409`                                                   |
+| The same phone in another pharmacy      | Met    | `201` in tenant B with the same number                                |
+| List and read                           | Met    | The created customer appears in the list and by id                    |
+| Correction                              | Met    | Name changed, note cleared                                            |
+| Audit without personal data             | Met    | `customer.created`, `customer.updated`, changed fields only, no phone |
+| Another pharmacy cannot read a customer | Met    | `404` by id, empty list                                               |
+| Malformed id and empty update refused   | Met    | `400` with the reason                                                 |
+| Checks green                            | Met    | See below                                                             |
+| Exactly one commit                      | Met    | One commit on `main` for this task                                    |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 18 suites, 163 tests passed |
+| `npm run test:integration` | 16 suites, 132 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four new source files, one module registration, three test files and this
+entry. No dependency, no migration, no schema change, no secret.
+
+**Blockers / risks:**
+
+1. **The list has no search and no paging.** A pharmacy with thousands of customers needs both; the
+   pagination convention is still undefined, as `docs/api-conventions.md` records.
+2. **No consent record.** `CustomerConsent` is in the data model and not built, so nothing here may be
+   used to message a customer until it exists.
+3. **No deduplication beyond the phone.** The same person with two numbers becomes two customers.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-024, pointing a sale at a customer: an optional customer reference on the sale, so the
+CRM can show what a customer bought and a receipt can carry a name. It needs no open decision.
