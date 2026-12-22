@@ -2128,3 +2128,73 @@ and this entry. No migration, no dependency, no secret.
 **Next task:** T-026, the audit trail of one record: `GET /audit/:entityType/:entityId`, so a manager can
 see who changed a product's price or a customer's record and when. It reads the append-only table that
 already exists and needs no open decision.
+
+## Cycle 26: 22 December 2026, 22:48-23:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-026, reading the audit trail of one record
+
+**Why this task.** The audit log has been written since cycle 5 and never read. A manager asking who
+changed a price, and when, had no way to find out except a database console. This is the read side of a
+table that already exists.
+
+**Scope completed:** `GET /audit/:entityType/:entityId`. The recorded history of one record, newest first,
+with the action, the actor, the branch, the metadata and the time, bounded by a `limit` (default 50,
+maximum 200). The table is append-only in the database, so this can only ever return history: there is no
+write path here and the application role holds no UPDATE or DELETE grant on it.
+
+A record that belongs to another pharmacy returns an empty list rather than a not-found. The caller names
+an entity type and an id, and this pharmacy may simply never have touched that id; a not-found would
+confirm which ids exist elsewhere. A malformed entity type or id is a `400` before the query runs.
+
+**Files changed:**
+
+| File                                    | Purpose                                         |
+| --------------------------------------- | ----------------------------------------------- |
+| `src/audit/audit-query.dto.ts`          | Entity type, entity id and limit validation     |
+| `src/audit/audit-query.service.ts`      | `forEntity`: the tenant-scoped read             |
+| `src/audit/audit.controller.ts`         | `GET /audit/:entityType/:entityId`              |
+| `src/audit/audit.module.ts`             | Registers the reader, imports the tenant module |
+| `test/unit/audit-query.dto.spec.ts`     | Five parsing tests                              |
+| `test/unit/audit-query.service.spec.ts` | Four service tests                              |
+| `test/integration/audit-module.spec.ts` | Five tests over HTTP against PostgreSQL         |
+| `PROGRESS.md`                           | This entry                                      |
+
+**Acceptance criteria status:**
+
+| Criterion                                 | Status | Evidence                                       |
+| ----------------------------------------- | ------ | ---------------------------------------------- |
+| The history of one record, newest first   | Met    | `product.updated` then `product.created`       |
+| The change is readable                    | Met    | `sellPrice` from `10.0000` to `12.5000`        |
+| The limit is honoured                     | Met    | `limit=1` returns one entry                    |
+| An untouched record returns nothing       | Met    | Empty list for a random id                     |
+| Another pharmacy's record returns nothing | Met    | Empty list for a row that exists in tenant B   |
+| Malformed input is refused                | Met    | `400` for a capitalised type and for `limit=0` |
+| Checks green                              | Met    | See below                                      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 20 suites, 181 tests passed |
+| `npm run test:integration` | 17 suites, 143 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Three new source files, one module registration, three test files and this
+entry. No migration, no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **The metadata is returned as stored**, which is right for a manager and also means a field added to
+   metadata later is visible here without review. The writers are the ones that decide what goes in.
+2. **No filtering by actor or by date.** The index supports entity lookups; a "what did this person do"
+   view needs a different index and a later task.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-027, the stock side of the audit: `GET /branches/:branchId/stock/movements`, the
+append-only movement log for a branch with an optional product filter, which is what a stock
+reconciliation screen shows and what an expiry review reads. No open decision needed.
