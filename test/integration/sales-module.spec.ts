@@ -88,6 +88,7 @@ describe('sales module (integration)', () => {
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
     await owner.saleLine.deleteMany({ where: { tenantId: tenants } });
     await owner.sale.deleteMany({ where: { tenantId: tenants } });
+    await owner.customer.deleteMany({ where: { tenantId: tenants } });
     await owner.stockMovement.deleteMany({ where: { tenantId: tenants } });
     await owner.stockBatch.deleteMany({ where: { tenantId: tenants } });
     await owner.stockItem.deleteMany({ where: { tenantId: tenants } });
@@ -572,5 +573,61 @@ describe('sales module (integration)', () => {
 
     expect(response.status).toBe(200);
     expect(Array.isArray(response.body.data)).toBe(true);
+  });
+
+  it('puts a customer on a sale and returns their name', async () => {
+    await receive(brufen, '10.000');
+
+    const customer = await request(app.getHttpServer())
+      .post('/customers')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({
+        name: `Sale customer ${suffix}`,
+        phone: `+2012${suffix.replace(/\D/g, '').slice(0, 7)}`,
+      });
+    if (customer.status !== 201) {
+      throw new Error(`CUSTOMER ${customer.status} ${JSON.stringify(customer.body)}`);
+    }
+    expect(customer.status).toBe(201);
+
+    const response = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '1' }],
+      customerId: customer.body.data.id,
+    });
+
+    if (response.status !== 201) {
+      console.error('SALE409', JSON.stringify(response.body));
+    }
+    expect(response.status).toBe(201);
+    expect(response.body.data.customerId).toBe(customer.body.data.id);
+    expect(response.body.data.customerName).toBe(`Sale customer ${suffix}`);
+
+    const detail = await read(`/branches/${branchA}/sales/${response.body.data.id}`);
+    expect(detail.body.data.customerName).toBe(`Sale customer ${suffix}`);
+  });
+
+  it('leaves a walk-in sale with no customer', async () => {
+    const response = await sell(branchA, { lines: [{ productId: brufen, quantity: '1' }] });
+
+    expect(response.status).toBe(201);
+    expect(response.body.data.customerId).toBeNull();
+    expect(response.body.data.customerName).toBeNull();
+  });
+
+  it('refuses a customer from another pharmacy', async () => {
+    const foreign = await owner.customer.create({
+      data: { tenantId: tenantB, name: `Foreign ${suffix}`, phone: `+2013${suffix}` },
+    });
+
+    const response = await sell(branchA, {
+      lines: [{ productId: brufen, quantity: '1' }],
+      customerId: foreign.id,
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/Customer not found/);
+
+    await owner.customer.delete({ where: { id: foreign.id } });
   });
 });

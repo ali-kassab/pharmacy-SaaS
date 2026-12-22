@@ -120,4 +120,27 @@ describe('parseCreateSale', () => {
       'lines must contain at most 100 lines',
     );
   });
+
+  it('accepts an optional customer', () => {
+    const parsed = parseCreateSale({
+      lines: [{ productId: PRODUCT, quantity: '1' }],
+      customerId: OTHER,
+    });
+
+    expect(parsed.customerId).toBe(OTHER);
+  });
+
+  it('leaves the customer out for a walk-in sale', () => {
+    const parsed = parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1' }] });
+
+    expect(parsed.customerId).toBeUndefined();
+  });
+
+  it('refuses a customer id that is not a UUID', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1' }], customerId: 'mona' }),
+      ),
+    ).toContain('customerId must be a UUID');
+  });
 });

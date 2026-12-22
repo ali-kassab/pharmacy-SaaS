@@ -91,6 +91,7 @@ model Customer {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sales  Sale[]
 
   @@unique([tenantId, phone])
   // Composite key target, so a child row can reference a customer together with its tenant.
@@ -391,14 +392,17 @@ model Sale {
   discountTotal Decimal    @default(0) @map("discount_total") @db.Decimal(14, 2)
   total         Decimal    @db.Decimal(14, 2)
   createdBy     String?    @map("created_by") @db.Uuid
+  customerId    String?    @map("customer_id") @db.Uuid
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  branch Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  lines  SaleLine[]
+  branch   Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  customer Customer?  @relation(fields: [customerId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines    SaleLine[]
 
   @@unique([id, tenantId])
   @@index([tenantId, createdAt])
   @@index([branchId, createdAt])
+  @@index([tenantId, customerId])
   @@map("sale")
 }
 

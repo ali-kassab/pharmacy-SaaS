@@ -24,6 +24,9 @@ function serviceWith(tx: Record<string, unknown>): {
 function baseTx(overrides: Record<string, unknown> = {}) {
   return {
     branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH }) },
+    customer: {
+      findFirst: jest.fn().mockResolvedValue({ name: 'Mona Hassan' }),
+    },
     product: {
       findMany: jest.fn().mockResolvedValue([
         { id: PRODUCT, name: 'Panadol', sellPrice: new Prisma.Decimal('27.3500'), isActive: true },
@@ -581,6 +584,50 @@ describe('SalesService', () => {
       const { service } = serviceWith(tx);
 
       await expect(service.byDay(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('the customer on a sale', () => {
+    it('stores the customer and returns their name', async () => {
+      const tx = baseTx();
+      const { service } = serviceWith(tx);
+
+      const sale = await service.create(TENANT, USER, BRANCH, {
+        lines: [{ productId: PRODUCT, quantity: '1' }],
+        customerId: '33333333-3333-7333-8333-333333333333',
+      });
+
+      expect(sale.customerId).toBe('33333333-3333-7333-8333-333333333333');
+      expect(sale.customerName).toBe('Mona Hassan');
+      expect(tx.sale.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ customerId: '33333333-3333-7333-8333-333333333333' }),
+        }),
+      );
+    });
+
+    it('leaves a walk-in sale with no customer', async () => {
+      const tx = baseTx();
+      const { service } = serviceWith(tx);
+
+      const sale = await service.create(TENANT, USER, BRANCH, {
+        lines: [{ productId: PRODUCT, quantity: '1' }],
+      });
+
+      expect(sale.customerId).toBeNull();
+      expect(sale.customerName).toBeNull();
+    });
+
+    it('refuses a customer that is not in this pharmacy', async () => {
+      const tx = baseTx({ customer: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.create(TENANT, USER, BRANCH, {
+          lines: [{ productId: PRODUCT, quantity: '1' }],
+          customerId: '33333333-3333-7333-8333-333333333333',
+        }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

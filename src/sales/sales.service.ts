@@ -56,6 +56,8 @@ export interface SaleSummaryView {
 export interface SaleView {
   id: string;
   branchId: string;
+  customerId: string | null;
+  customerName: string | null;
   status: string;
   subtotal: string;
   discountTotal: string;
@@ -302,6 +304,8 @@ export class SalesService {
         select: {
           id: true,
           branchId: true,
+          customerId: true,
+          customer: { select: { name: true } },
           status: true,
           subtotal: true,
           discountTotal: true,
@@ -328,6 +332,8 @@ export class SalesService {
       return {
         id: sale.id,
         branchId: sale.branchId,
+        customerId: sale.customerId,
+        customerName: sale.customer?.name ?? null,
         status: sale.status,
         subtotal: sale.subtotal.toFixed(2),
         discountTotal: sale.discountTotal.toFixed(2),
@@ -355,6 +361,18 @@ export class SalesService {
 
     return this.tenantPrisma.run(tenantId, async (tx) => {
       await this.assertBranch(tx, tenantId, branchId);
+
+      let customerName: string | null = null;
+      if (input.customerId !== undefined) {
+        const customer = await tx.customer.findFirst({
+          where: { id: input.customerId, tenantId },
+          select: { name: true },
+        });
+        if (!customer) {
+          throw new NotFoundException('Customer not found');
+        }
+        customerName = customer.name;
+      }
 
       const productIds = input.lines.map((line) => line.productId);
       const products = await tx.product.findMany({
@@ -409,6 +427,7 @@ export class SalesService {
           discountTotal,
           total,
           createdBy: actorUserId,
+          customerId: input.customerId ?? null,
         },
         select: { id: true, status: true, createdAt: true },
       });
@@ -488,6 +507,8 @@ export class SalesService {
       return {
         id: sale.id,
         branchId,
+        customerId: input.customerId ?? null,
+        customerName,
         status: sale.status,
         subtotal: subtotal.toFixed(2),
         discountTotal: discountTotal.toFixed(2),

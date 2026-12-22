@@ -1993,3 +1993,71 @@ entry. No dependency, no migration, no schema change, no secret.
 
 **Next task:** T-024, pointing a sale at a customer: an optional customer reference on the sale, so the
 CRM can show what a customer bought and a receipt can carry a name. It needs no open decision.
+
+## Cycle 24: 22 December 2026, 16:47-17:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-024, a customer on a sale
+
+**Why this task.** A pharmacy knows who bought what. The sale table and the customer table both existed
+and knew nothing about each other, so this connects them: one optional reference on the sale, which a
+receipt and the CRM both read.
+
+**Scope completed:** `customer_id` on `sale`, nullable because most sales are walk-ins, with a composite
+foreign key on `(customer_id, tenant_id)` so a sale can never point at another pharmacy's customer. The
+sales endpoint accepts an optional `customerId`, checks that the customer belongs to this pharmacy, and
+returns the customer's name with the sale; the detail endpoint returns it too.
+
+A walk-in sale stores no customer and returns `null` for both fields. A customer id from another pharmacy
+is a `404`, not a foreign-key error escaping to the client.
+
+**Files changed:**
+
+| File                                                           | Purpose                                                  |
+| -------------------------------------------------------------- | -------------------------------------------------------- |
+| `prisma/schema.prisma`                                         | `customerId` on `Sale`, the relation, the index          |
+| `prisma/migrations/20261222144931_sale_customer/migration.sql` | Column, index, composite foreign key                     |
+| `src/sales/sales.dto.ts`                                       | Optional `customerId`, and an optional UUID reader       |
+| `src/sales/sales.service.ts`                                   | Customer check on create, customer on both read shapes   |
+| `test/unit/sales.dto.spec.ts`                                  | Three tests: a customer, a walk-in, a malformed id       |
+| `test/unit/sales.service.spec.ts`                              | Three tests: stored and named, walk-in, another pharmacy |
+| `test/integration/sales-module.spec.ts`                        | Three tests over HTTP against PostgreSQL                 |
+| `PROGRESS.md`                                                  | This entry                                               |
+
+**Acceptance criteria status:**
+
+| Criterion                                   | Status | Evidence                                               |
+| ------------------------------------------- | ------ | ------------------------------------------------------ |
+| A sale can name a customer                  | Met    | `201`, `customerId` and `customerName` on the response |
+| The detail shows the customer               | Met    | `customerName` on `GET /sales/:id`                     |
+| A walk-in sale stays customerless           | Met    | `null` on both fields                                  |
+| Another pharmacy's customer is refused      | Met    | `404 Customer not found`, nothing written              |
+| A sale cannot cross tenants in the database | Met    | Composite foreign key on `(customer_id, tenant_id)`    |
+| Checks green                                | Met    | See below                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                                              | Result                      |
+| ---------------------------------------------------- | --------------------------- |
+| `npx prisma validate`, `format`                      | Valid, formatted            |
+| `npx prisma migrate dev`                             | Applied, client generated   |
+| `npm run test`                                       | 18 suites, 169 tests passed |
+| `npm run test:integration`                           | 16 suites, 135 tests passed |
+| `npm run lint`, `typecheck`, `format:check`, `build` | Clean                       |
+
+**Full-diff review result:** One model change, one migration, two source files and three test files
+extended, this entry. No dependency, no secret. A duplicated block of tests created while iterating was
+removed before the commit, and the suite's cleanup order was corrected so sales are deleted before
+customers.
+
+**Blockers / risks:**
+
+1. **A sale still cannot be voided, returned or paid.** The customer link is the first of the four; the
+   others wait on decisions or on the payments task.
+2. **No customer history endpoint.** The CRM will want "what did this customer buy", which is a query
+   over sales by customer and is not built.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-025, customer history: `GET /customers/:id/sales`, the sales of one customer with the
+branch and the total, which is what the CRM screen shows. It needs no open decision.

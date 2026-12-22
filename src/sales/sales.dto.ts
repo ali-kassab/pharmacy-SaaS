@@ -16,6 +16,8 @@ export interface SaleLineInput {
 export interface CreateSaleInput {
   lines: SaleLineInput[];
   note?: string;
+  /** Optional: the customer the sale belongs to. A walk-in sale has none. */
+  customerId?: string;
 }
 
 const QUANTITY_PATTERN = /^\d{1,10}(\.\d{1,3})?$/;
@@ -33,8 +35,16 @@ function asRecord(input: unknown): Record<string, unknown> {
   return input as Record<string, unknown>;
 }
 
-function readUuid(value: unknown, field: string, problems: string[]): string | undefined {
+function readUuid(
+  value: unknown,
+  field: string,
+  problems: string[],
+  required = true,
+): string | undefined {
   const text = typeof value === 'string' ? value.trim() : '';
+  if (text === '' && !required) {
+    return undefined;
+  }
   if (text === '') {
     problems.push(`${field} is required`);
     return undefined;
@@ -120,6 +130,8 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
     problems.push('note must be at most 200 characters');
   }
 
+  const customerId = readUuid(body.customerId, 'customerId', problems, false);
+
   if (problems.length > 0) {
     throw new BadRequestException(problems);
   }
@@ -127,6 +139,9 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
   const parsed: CreateSaleInput = { lines };
   if (note !== undefined) {
     parsed.note = note;
+  }
+  if (customerId !== undefined) {
+    parsed.customerId = customerId;
   }
   return parsed;
 }
