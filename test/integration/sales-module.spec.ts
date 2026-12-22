@@ -390,4 +390,60 @@ describe('sales module (integration)', () => {
     const response = await read(`/branches/${branchA}/sales/${sale.id}`, tenantB, memberOfB);
     expect(response.status).toBe(404);
   });
+
+  it('summarises the money of a window', async () => {
+    const response = await read(`/branches/${branchA}/sales/summary`);
+
+    expect(response.status).toBe(200);
+    const rows = await owner.sale.findMany({
+      where: { tenantId: tenantA, branchId: branchA, status: 'COMPLETED' },
+    });
+    const net = rows.reduce((sum, sale) => sum + Number(sale.total), 0);
+
+    expect(response.body.data.count).toBe(rows.length);
+    expect(response.body.data.net).toBe(net.toFixed(2));
+    expect(response.body.data.gross).toBe(
+      rows.reduce((sum, sale) => sum + Number(sale.subtotal), 0).toFixed(2),
+    );
+    expect(response.body.data.discounts).toBe(
+      rows.reduce((sum, sale) => sum + Number(sale.discountTotal), 0).toFixed(2),
+    );
+  });
+
+  it('leaves a voided sale out of the money', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchA, status: 'COMPLETED' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const before = (await read(`/branches/${branchA}/sales/summary`)).body.data;
+
+    await owner.sale.update({ where: { id: sale.id }, data: { status: 'VOIDED' } });
+    const after = (await read(`/branches/${branchA}/sales/summary`)).body.data;
+
+    expect(after.count).toBe(before.count - 1);
+    expect(Number(after.net)).toBeCloseTo(Number(before.net) - Number(sale.total), 2);
+
+    await owner.sale.update({ where: { id: sale.id }, data: { status: 'COMPLETED' } });
+  });
+
+  it('reports zero for a day with no sales', async () => {
+    const response = await read(`/branches/${branchA}/sales/summary?from=2020-01-01&to=2020-01-01`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toMatchObject({
+      count: 0,
+      gross: '0.00',
+      discounts: '0.00',
+      net: '0.00',
+    });
+    expect(response.body.data.from).toBe('2019-12-31T22:00:00.000Z');
+    expect(response.body.data.until).toBe('2020-01-01T22:00:00.000Z');
+  });
+
+  it('keeps the summary route ahead of the sale id route', async () => {
+    const response = await read(`/branches/${branchA}/sales/summary?limit=1`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveProperty('net');
+  });
 });

@@ -1615,3 +1615,83 @@ entry. No dependency, no migration, no schema change, no secret, no generated cl
 **Next task:** T-019, a branch sales summary: `GET /branches/:branchId/sales/summary` returning count,
 gross, discounts and net for a window, which is the first half of the dashboard's sales figure and uses
 the same window rule. It needs no open decision.
+
+## Cycle 19: 22 December 2026, 04:43-05:00 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-019, the sales summary
+
+**Why this task.** The dashboard's first figure is what a branch took in. It is one aggregate over the
+sale table, it reuses the date window rule from cycle 18, and it is what the reports screens will build
+on.
+
+**Scope completed:** `GET /branches/:branchId/sales/summary`. It returns the number of sales in the
+window, the gross before discounts, the discounts, and the net, with the window echoed back as UTC
+instants so a caller can see what the server actually read. The window is the same one the list uses,
+so a plain date means the whole Cairo day; a test asks for a day with no sales and gets zeros rather
+than an empty body.
+
+Voided sales are left out. A voided sale is a correction, not revenue, and counting it would make the
+figure disagree with the money in the drawer. Nothing can void a sale through the API yet, so an
+integration test sets the status directly and shows the figure drop by exactly that sale.
+
+The route is declared before `:id` in the controller, so `summary` is not read as a sale id. A test
+pins that.
+
+**Files changed:**
+
+| File                                    | Purpose                                                           |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| `src/sales/sales-query.dto.ts`          | Window parsing split out of the list query, so both share it      |
+| `src/sales/sales.service.ts`            | `summary`: count and money, completed sales only                  |
+| `src/sales/sales.controller.ts`         | `GET /branches/:branchId/sales/summary`, declared before `:id`    |
+| `test/unit/sales-query.dto.spec.ts`     | Three tests for the shared window                                 |
+| `test/unit/sales.service.spec.ts`       | Four tests for the summary                                        |
+| `test/integration/sales-module.spec.ts` | Four tests over HTTP: totals, voided sales, an empty day, routing |
+| `PROGRESS.md`                           | This entry                                                        |
+
+**Acceptance criteria status:**
+
+| Criterion                          | Status | Evidence                                                   |
+| ---------------------------------- | ------ | ---------------------------------------------------------- |
+| Count, gross, discounts and net    | Met    | Matches the same sums read straight from the table         |
+| Same window rule as the list       | Met    | A plain date is the Cairo day, echoed back as UTC instants |
+| Empty window reports zero          | Met    | `0`, `0.00`, `0.00`, `0.00`                                |
+| Voided sales excluded              | Met    | Count falls by one and net by that sale's total            |
+| `summary` is not read as a sale id | Met    | `200` on `/sales/summary`                                  |
+| Tenant and branch scoping          | Met    | Branch check inside the tenant transaction                 |
+| Checks green                       | Met    | See below                                                  |
+| Exactly one commit                 | Met    | One commit on `main` for this task                         |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 16 suites, 135 tests passed |
+| `npm run test:integration` | 14 suites, 110 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Three source files extended, two unit suites and one integration suite
+extended, this entry. No dependency, no migration, no schema change, no secret.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **The summary is money taken, not money received.** There is no payment record yet, so cash, card and
+   credit are one figure. Payments are a later task and a later decision.
+2. **Voiding has no endpoint.** The exclusion rule above is implemented and tested, but nothing can
+   void a sale through the API yet, so the rule currently only guards direct database edits.
+3. **No per-product or per-day breakdown.** This is one total for one window. The reports section of
+   the specification asks for product movement and branch performance, which need their own tasks.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-020, per-product sales figures for a window: quantity sold, gross and net per product
+for a branch, which is what "product movement" in the reports section needs. It reads the same window
+rule and needs no open decision.

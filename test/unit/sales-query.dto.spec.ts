@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseListSalesQuery } from '../../src/sales/sales-query.dto';
+import { parseListSalesQuery, parseSalesWindow } from '../../src/sales/sales-query.dto';
 
 function messagesOf(fn: () => unknown): string[] {
   try {
@@ -74,5 +74,24 @@ describe('parseListSalesQuery', () => {
 
   it('refuses free text', () => {
     expect(messagesOf(() => parseListSalesQuery({ to: 'yesterday' }))).toHaveLength(1);
+  });
+
+  describe('parseSalesWindow', () => {
+    it('reads the same window without a page size', () => {
+      expect(parseSalesWindow({ from: '2026-12-21', to: '2026-12-21' })).toEqual({
+        from: new Date('2026-12-20T22:00:00.000Z'),
+        until: new Date('2026-12-21T22:00:00.000Z'),
+      });
+    });
+
+    it('ignores a limit, which belongs to the list', () => {
+      expect(parseSalesWindow({ limit: '0' })).toEqual({});
+    });
+
+    it('refuses a window that runs backwards', () => {
+      expect(
+        messagesOf(() => parseSalesWindow({ from: '2026-12-22', to: '2026-12-21' })),
+      ).toContain('from must not be later than to');
+    });
   });
 });

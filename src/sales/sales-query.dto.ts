@@ -4,11 +4,14 @@ import { startOfDay, startOfNextDay } from '../common/zoned-time';
 /** The display timezone recorded in docs/data-model.md. */
 export const DISPLAY_TIME_ZONE = 'Africa/Cairo';
 
-export interface ParsedListSalesQuery {
+export interface SalesWindow {
   /** Inclusive lower bound, absent when the caller set none. */
   from?: Date;
   /** Exclusive upper bound, absent when the caller set none. */
   until?: Date;
+}
+
+export interface ParsedListSalesQuery extends SalesWindow {
   limit: number;
 }
 
@@ -23,6 +26,10 @@ function single(value: unknown): unknown {
     return value[0];
   }
   return value;
+}
+
+function asQuery(input: unknown): Record<string, unknown> {
+  return typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
 }
 
 interface Bound {
@@ -70,19 +77,45 @@ function readBound(value: unknown, field: string, problems: string[]): Bound | u
 }
 
 /**
- * Reads the query of a sales list.
+ * Reads a date window.
  *
  * A plain date means the whole local day, so `to=2026-12-21` includes a sale at 23:59 Cairo time.
  * A full timestamp is taken exactly, and `to` includes the instant itself: the stored timestamps
  * carry milliseconds, so the exclusive bound is one millisecond past it.
  */
-export function parseListSalesQuery(input: unknown): ParsedListSalesQuery {
-  const query =
-    typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : {};
+export function parseSalesWindow(input: unknown): SalesWindow {
+  const query = asQuery(input);
   const problems: string[] = [];
 
   const from = readBound(query.from, 'from', problems);
   const to = readBound(query.to, 'to', problems);
+
+  if (from && to && from.instant.getTime() > to.instant.getTime()) {
+    problems.push('from must not be later than to');
+  }
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  const window: SalesWindow = {};
+  if (from) {
+    window.from = from.instant;
+  }
+  if (to) {
+    window.until =
+      to.wholeDay && to.dateText !== undefined
+        ? startOfNextDay(to.dateText, DISPLAY_TIME_ZONE)
+        : new Date(to.instant.getTime() + 1);
+  }
+  return window;
+}
+
+/** Reads the query of a sales list: a window and a page size. */
+export function parseListSalesQuery(input: unknown): ParsedListSalesQuery {
+  const query = asQuery(input);
+  const window = parseSalesWindow(query);
+  const problems: string[] = [];
 
   let limit = DEFAULT_LIMIT;
   const rawLimit = single(query.limit);
@@ -95,24 +128,9 @@ export function parseListSalesQuery(input: unknown): ParsedListSalesQuery {
     }
   }
 
-  if (from && to && from.instant.getTime() > to.instant.getTime()) {
-    problems.push('from must not be later than to');
-  }
-
   if (problems.length > 0) {
     throw new BadRequestException(problems);
   }
 
-  const parsed: ParsedListSalesQuery = { limit };
-  if (from) {
-    parsed.from = from.instant;
-  }
-  if (to) {
-    if (to.wholeDay && to.dateText !== undefined) {
-      parsed.until = startOfNextDay(to.dateText, DISPLAY_TIME_ZONE);
-    } else {
-      parsed.until = new Date(to.instant.getTime() + 1);
-    }
-  }
-  return parsed;
+  return { ...window, limit };
 }

@@ -371,4 +371,75 @@ describe('SalesService', () => {
       await expect(service.get(TENANT, BRANCH, 'sale-9')).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('summary', () => {
+    function summaryTx(aggregate: jest.Mock) {
+      return baseTx({
+        sale: { aggregate, create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn() },
+      });
+    }
+
+    it('returns the count and the money of the window', async () => {
+      const aggregate = jest.fn().mockResolvedValue({
+        _count: { _all: 3 },
+        _sum: {
+          subtotal: new Prisma.Decimal('120.50'),
+          discountTotal: new Prisma.Decimal('5.25'),
+          total: new Prisma.Decimal('115.25'),
+        },
+      });
+      const { service } = serviceWith(summaryTx(aggregate));
+
+      const summary = await service.summary(TENANT, BRANCH, {
+        from: '2026-12-21',
+        to: '2026-12-21',
+      });
+
+      expect(summary).toEqual({
+        count: 3,
+        gross: '120.50',
+        discounts: '5.25',
+        net: '115.25',
+        from: new Date('2026-12-20T22:00:00.000Z'),
+        until: new Date('2026-12-21T22:00:00.000Z'),
+      });
+    });
+
+    it('counts only completed sales', async () => {
+      const aggregate = jest.fn().mockResolvedValue({
+        _count: { _all: 0 },
+        _sum: { subtotal: null, discountTotal: null, total: null },
+      });
+      const { service } = serviceWith(summaryTx(aggregate));
+
+      await service.summary(TENANT, BRANCH, {});
+
+      expect(aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT, branchId: BRANCH, status: 'COMPLETED' },
+        }),
+      );
+    });
+
+    it('reports zero rather than nothing when there were no sales', async () => {
+      const aggregate = jest.fn().mockResolvedValue({
+        _count: { _all: 0 },
+        _sum: { subtotal: null, discountTotal: null, total: null },
+      });
+      const { service } = serviceWith(summaryTx(aggregate));
+
+      const summary = await service.summary(TENANT, BRANCH, {});
+
+      expect(summary).toMatchObject({ count: 0, gross: '0.00', discounts: '0.00', net: '0.00' });
+      expect(summary.from).toBeNull();
+      expect(summary.until).toBeNull();
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const { service } = serviceWith(tx);
+
+      await expect(service.summary(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

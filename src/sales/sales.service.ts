@@ -2,7 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
-import { parseListSalesQuery } from './sales-query.dto';
+import { parseListSalesQuery, parseSalesWindow } from './sales-query.dto';
 import { parseCreateSale } from './sales.dto';
 
 export interface SaleLineView {
@@ -12,6 +12,15 @@ export interface SaleLineView {
   unitPrice: string;
   discount: string;
   lineTotal: string;
+}
+
+export interface SalesSummaryView {
+  count: number;
+  gross: string;
+  discounts: string;
+  net: string;
+  from: Date | null;
+  until: Date | null;
 }
 
 export interface SaleSummaryView {
@@ -106,6 +115,50 @@ export class SalesService {
         createdAt: row.createdAt,
         lineCount: row._count.lines,
       }));
+    });
+  }
+
+  /**
+   * The money a branch took in a window: how many sales, what they came to before discounts, what was
+   * discounted, and the net.
+   *
+   * Voided sales are left out. A voided sale is a correction, not revenue, and counting it would make
+   * the figure disagree with the money in the drawer.
+   */
+  async summary(tenantId: string, branchId: string, query: unknown): Promise<SalesSummaryView> {
+    const { from, until } = parseSalesWindow(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const totals = await tx.sale.aggregate({
+        where: {
+          tenantId,
+          branchId,
+          status: 'COMPLETED',
+          ...(from || until ? { createdAt } : {}),
+        },
+        _count: { _all: true },
+        _sum: { subtotal: true, discountTotal: true, total: true },
+      });
+
+      const zero = new Prisma.Decimal(0);
+      return {
+        count: totals._count._all,
+        gross: (totals._sum.subtotal ?? zero).toFixed(2),
+        discounts: (totals._sum.discountTotal ?? zero).toFixed(2),
+        net: (totals._sum.total ?? zero).toFixed(2),
+        from: from ?? null,
+        until: until ?? null,
+      };
     });
   }
 
