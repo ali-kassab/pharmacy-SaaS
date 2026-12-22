@@ -1,4 +1,4 @@
-import { startOfDay, startOfNextDay } from '../../src/common/zoned-time';
+import { addDays, localDateText, startOfDay, startOfNextDay } from '../../src/common/zoned-time';
 
 /**
  * The display timezone in docs/data-model.md is Africa/Cairo. Egypt runs UTC+2 in winter and UTC+3
@@ -29,5 +29,21 @@ describe('zoned-time', () => {
 
   it('refuses text that is not a calendar date', () => {
     expect(() => startOfDay('21-12-2026', CAIRO)).toThrow(/Not a calendar date/);
+  });
+
+  it('names the Cairo day an instant falls on', () => {
+    // 22:30 UTC on the 21st is 00:30 on the 22nd in Cairo.
+    expect(localDateText(new Date('2026-12-21T22:30:00.000Z'), CAIRO)).toBe('2026-12-22');
+    expect(localDateText(new Date('2026-12-21T21:30:00.000Z'), CAIRO)).toBe('2026-12-21');
+  });
+
+  it('moves a calendar date by days', () => {
+    expect(addDays('2026-12-22', -29)).toBe('2026-11-23');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29');
+  });
+
+  it('refuses to move text that is not a date', () => {
+    expect(() => addDays('22-12-2026', 1)).toThrow(/Not a calendar date/);
   });
 });

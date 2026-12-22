@@ -517,4 +517,60 @@ describe('sales module (integration)', () => {
     expect(Array.isArray(response.body.data)).toBe(true);
     expect(response.body.data.length).toBeLessThanOrEqual(1);
   });
+
+  it('reports one row per Cairo day', async () => {
+    const response = await read(`/branches/${branchA}/sales/by-day`);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as { day: string; count: number; net: string }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    const days = rows.map((row) => row.day);
+    expect(days).toEqual([...days].sort().reverse());
+
+    const total = rows.reduce((sum, row) => sum + row.count, 0);
+    const counted = await owner.sale.count({
+      where: { tenantId: tenantA, branchId: branchA, status: 'COMPLETED' },
+    });
+    expect(total).toBe(counted);
+  });
+
+  it('puts a sale just after Cairo midnight on its own day', async () => {
+    // The Cairo-day test moved the first sale to 22:30 UTC on the 21st, which is 00:30 on the 22nd.
+    const sale = await owner.sale.findFirstOrThrow({
+      where: {
+        tenantId: tenantA,
+        branchId: branchA,
+        createdAt: new Date('2026-12-21T22:30:00.000Z'),
+      },
+    });
+
+    const response = await read(`/branches/${branchA}/sales/by-day?from=2026-12-21&to=2026-12-22`);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as { day: string; net: string }[];
+    const twentySecond = rows.find((row) => row.day === '2026-12-22');
+    expect(twentySecond).toBeDefined();
+    expect(Number(twentySecond?.net)).toBeGreaterThanOrEqual(Number(sale.total));
+
+    const twentyFirst = await read(
+      `/branches/${branchA}/sales/by-day?from=2026-12-21&to=2026-12-21`,
+    );
+    expect(twentyFirst.body.data).toEqual([]);
+  });
+
+  it('reports no days for a window with no sales', async () => {
+    const response = await read(`/branches/${branchA}/sales/by-day?from=2020-01-01&to=2020-01-31`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([]);
+  });
+
+  it('keeps the by-day route ahead of the sale id route', async () => {
+    const response = await read(`/branches/${branchA}/sales/by-day?from=2026-12-22&to=2026-12-22`);
+
+    expect(response.status).toBe(200);
+    expect(Array.isArray(response.body.data)).toBe(true);
+  });
 });

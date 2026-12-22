@@ -529,4 +529,58 @@ describe('SalesService', () => {
       await expect(service.byProduct(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('byDay', () => {
+    function byDayTx(queryRaw: jest.Mock) {
+      return baseTx({ $queryRaw: queryRaw });
+    }
+
+    it('returns one row per day with the money as strings', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        { day: '2026-12-22', count: 4, gross: '120.50', discounts: '5.25', net: '115.25' },
+        { day: '2026-12-21', count: 1, gross: '10.00', discounts: '0.00', net: '10.00' },
+      ]);
+      const { service } = serviceWith(byDayTx(queryRaw));
+
+      const rows = await service.byDay(TENANT, BRANCH, { from: '2026-12-21', to: '2026-12-22' });
+
+      expect(rows).toEqual([
+        { day: '2026-12-22', count: 4, gross: '120.50', discounts: '5.25', net: '115.25' },
+        { day: '2026-12-21', count: 1, gross: '10.00', discounts: '0.00', net: '10.00' },
+      ]);
+    });
+
+    it('covers the last thirty Cairo days when no window is given', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const { service } = serviceWith(byDayTx(queryRaw));
+
+      await service.byDay(TENANT, BRANCH, {});
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      const from = values[3] as Date;
+      const until = values[4] as Date;
+      const days = (until.getTime() - from.getTime()) / 86400000;
+
+      expect(days).toBe(30);
+      expect(from.getUTCHours()).toBe(22);
+    });
+
+    it('uses the window the caller gave', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const { service } = serviceWith(byDayTx(queryRaw));
+
+      await service.byDay(TENANT, BRANCH, { from: '2026-12-21', to: '2026-12-21' });
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect((values[3] as Date).toISOString()).toBe('2026-12-20T22:00:00.000Z');
+      expect((values[4] as Date).toISOString()).toBe('2026-12-21T22:00:00.000Z');
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const { service } = serviceWith(tx);
+
+      await expect(service.byDay(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

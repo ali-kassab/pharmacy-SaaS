@@ -1,8 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
-import { parseListSalesQuery, parseSalesWindow } from './sales-query.dto';
+import { DISPLAY_TIME_ZONE, parseListSalesQuery, parseSalesWindow } from './sales-query.dto';
 import { parseCreateSale } from './sales.dto';
 
 export interface SaleLineView {
@@ -22,6 +23,14 @@ export interface ProductSalesView {
   discounts: string;
   net: string;
   lineCount: number;
+}
+
+export interface DailySalesView {
+  day: string;
+  count: number;
+  gross: string;
+  discounts: string;
+  net: string;
 }
 
 export interface SalesSummaryView {
@@ -233,6 +242,53 @@ export class SalesService {
           lineCount: row._count._all,
         };
       });
+    });
+  }
+
+  /**
+   * One row per Cairo day: how many sales and what they came to.
+   *
+   * The grouping happens in the database with `AT TIME ZONE`, so a sale at 00:30 Cairo time lands on
+   * its own day rather than the UTC day before, and the arithmetic stays in numeric.
+   *
+   * With no window given, the report covers the last thirty Cairo days ending today. A report with no
+   * bound would otherwise scan every sale the pharmacy ever made, and a month is what a manager reads.
+   * Days with no sales are left out rather than filled with zeros.
+   */
+  async byDay(tenantId: string, branchId: string, query: unknown): Promise<DailySalesView[]> {
+    const parsed = parseSalesWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = parsed.from ?? startOfDay(addDays(today, -29), DISPLAY_TIME_ZONE);
+    const until = parsed.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const rows = await tx.$queryRaw<
+        { day: string; count: number; gross: string; discounts: string; net: string }[]
+      >`
+        SELECT to_char((created_at AT TIME ZONE ${DISPLAY_TIME_ZONE})::date, 'YYYY-MM-DD') AS day,
+               count(*)::int AS count,
+               coalesce(sum(subtotal), 0)::text AS gross,
+               coalesce(sum(discount_total), 0)::text AS discounts,
+               coalesce(sum(total), 0)::text AS net
+        FROM sale
+        WHERE tenant_id = ${tenantId}::uuid
+          AND branch_id = ${branchId}::uuid
+          AND status = 'COMPLETED'
+          AND created_at >= ${from}
+          AND created_at < ${until}
+        GROUP BY 1
+        ORDER BY 1 DESC
+      `;
+
+      return rows.map((row) => ({
+        day: row.day,
+        count: Number(row.count),
+        gross: new Prisma.Decimal(row.gross).toFixed(2),
+        discounts: new Prisma.Decimal(row.discounts).toFixed(2),
+        net: new Prisma.Decimal(row.net).toFixed(2),
+      }));
     });
   }
 

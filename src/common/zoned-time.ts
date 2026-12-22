@@ -61,6 +61,30 @@ export function startOfDay(dateText: string, timeZone: string): Date {
   return corrected;
 }
 
+/** The calendar day an instant falls on, in the given timezone, as `YYYY-MM-DD`. */
+export function localDateText(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+
+  const value = (type: string): string => parts.find((part) => part.type === type)?.value ?? '00';
+  return `${value('year')}-${value('month')}-${value('day')}`;
+}
+
+/** Moves a `YYYY-MM-DD` calendar date by a number of days, with no timezone involved. */
+export function addDays(dateText: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText);
+  if (!match) {
+    throw new Error(`Not a calendar date: ${dateText}`);
+  }
+  const [, year, month, day] = match;
+  const moved = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + days));
+  return moved.toISOString().slice(0, 10);
+}
+
 /** The instant at which the named calendar day ends in the given timezone, as an exclusive bound. */
 export function startOfNextDay(dateText: string, timeZone: string): Date {
   const match = DAY_PATTERN.exec(dateText);

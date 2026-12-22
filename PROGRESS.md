@@ -1774,3 +1774,86 @@ dependency, no migration, no schema change, no secret.
 **Next task:** T-021, the first end-to-end flow the specification names for a new pharmacy: a branch
 sales report per day, one row per Cairo day with count and net, which is what a manager reads in the
 morning. It reuses the window rule and the completed-only rule, and needs no open decision.
+
+## Cycle 21: 22 December 2026, 10:45-11:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-021, the daily sales report
+
+**Why this task.** A manager's first question in the morning is what the branch took yesterday, day by
+day. This is the last of the three sales readings a dashboard needs before the frontend exists, and it
+settles where the local day boundary is computed: in the database, once.
+
+**Scope completed:** `GET /branches/:branchId/sales/by-day`. One row per Cairo day with the number of
+sales, the gross, the discounts and the net, newest day first. The grouping is done in the database with
+`AT TIME ZONE 'Africa/Cairo'`, so a sale at 00:30 Cairo time lands on its own day rather than the UTC day
+before, and the sums stay in numeric rather than passing through a float.
+
+With no window given the report covers the last thirty Cairo days ending today, because a report with no
+bound would scan every sale the pharmacy ever made. A caller who names a window gets exactly that window,
+using the same rule as the list and the summary. Days with no sales are left out rather than filled with
+zeros.
+
+Voided sales are excluded, as in the summary and the product figures. The route is declared before `:id`,
+so `by-day` is not read as a sale id.
+
+**Files changed:**
+
+| File                                    | Purpose                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------- |
+| `src/common/zoned-time.ts`              | `localDateText` and `addDays` for the thirty-day default                  |
+| `src/sales/sales.service.ts`            | `byDay`: grouping in the database, window default, money as strings       |
+| `src/sales/sales.controller.ts`         | `GET /branches/:branchId/sales/by-day`, before `:id`                      |
+| `test/unit/zoned-time.spec.ts`          | Three tests: the day an instant falls on, day arithmetic                  |
+| `test/unit/sales.service.spec.ts`       | Four tests: rows, the thirty-day default, a caller's window, scoping      |
+| `test/integration/sales-module.spec.ts` | Four tests over HTTP: rows per day, the midnight boundary, empty, routing |
+| `PROGRESS.md`                           | This entry                                                                |
+
+**Acceptance criteria status:**
+
+| Criterion                            | Status | Evidence                                                         |
+| ------------------------------------ | ------ | ---------------------------------------------------------------- |
+| One row per Cairo day                | Met    | Rows for the days this suite sold on, newest first               |
+| A sale just after Cairo midnight     | Met    | The 22:30 UTC sale appears under the 22nd, and the 21st is empty |
+| Count and money per day              | Met    | The counts across rows add up to the completed sales             |
+| Same window rule as the list         | Met    | A caller's window is read as a Cairo day                         |
+| No window means the last thirty days | Met    | Bounds thirty days apart, starting at Cairo midnight             |
+| Voided sales excluded                | Met    | Same filter as the summary                                       |
+| Empty window returns an empty list   | Met    | `[]` with `200`                                                  |
+| `by-day` is not read as an id        | Met    | `200` on `/sales/by-day`                                         |
+| Checks green                         | Met    | See below                                                        |
+| Exactly one commit                   | Met    | One commit on `main` for this task                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 16 suites, 146 tests passed |
+| `npm run test:integration` | 14 suites, 118 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Three source files extended, three test files extended, this entry. No
+dependency, no migration, no schema change, no secret. The one raw SQL statement is parameterised and
+runs inside the tenant transaction, so RLS still applies.
+
+**Commit:** one commit on `main` for this task; hash in the cycle report.
+
+**Push result:** recorded in the cycle report with the CI run.
+
+**Blockers / risks:**
+
+1. **The thirty-day default is mine, not his.** It is a display default, easy to change, but he should
+   know a report with no dates shows a month.
+2. **No cost, so no profit per day.** Estimated profit needs the purchasing module to record what stock
+   cost.
+3. **Returns still do not exist**, so a day's net is before returns.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-022, the sales side of the pharmacy is now readable end to end, so the next smallest
+unfinished task in the approved phase is the customers module: a tenant customer record with a name and
+a phone, which a sale will later point at and which the CRM and prescriptions sections both build on.
+It needs no open decision.

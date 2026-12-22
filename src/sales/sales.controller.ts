@@ -13,6 +13,7 @@ import {
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
+  DailySalesView,
   ProductSalesView,
   SaleSummaryView,
   SaleView,
@@ -59,6 +60,15 @@ export class SalesController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: ProductSalesView[] }> {
     return { data: await this.sales.byProduct(this.context(request).tenantId, branchId, query) };
+  }
+
+  @Get('by-day')
+  async byDay(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: DailySalesView[] }> {
+    return { data: await this.sales.byDay(this.context(request).tenantId, branchId, query) };
   }
 
   @Get(':id')
