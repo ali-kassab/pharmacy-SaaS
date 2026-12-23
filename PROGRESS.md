@@ -2343,3 +2343,77 @@ No migration, no dependency, no secret.
 **Next task:** T-029, giving a sale the choice of batch: when a product has batches with expiry dates, the
 sale takes the earliest-expiring one first and decrements the batch alongside the item, which closes the
 gap recorded above. It needs no open decision.
+
+## Cycle 29: 23 December 2026, 07:51-08:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-029, branch performance
+
+**Why this task, and why not the task I had planned.** I intended this cycle to give a sale the choice of
+batch, so a sale would take the earliest-expiring batch first and the batch quantities would follow the
+shelf. Checking the specification first, section 8 lists batches and expiry under inventory and says
+nothing about how a sale picks a batch. Choosing first-expired-first is a product decision about how a
+pharmacy dispenses, not a technical preference, so I did not make it. It is now a question for the owner,
+recorded below, and I built the next thing that needs no decision instead.
+
+**Scope completed:** `GET /reports/branches`. What each branch took in a window: the number of sales, the
+gross, the discounts and the net, largest net first, which is the comparison a manager makes across
+branches and the first of the figures the specification's Reports section names.
+
+The window follows the same rule as every other reading: a plain date means the whole Cairo day, a
+timestamp is taken exactly, and with no window it covers the last thirty Cairo days, the same default as
+the daily sales report, so the two screens agree without the caller sending dates. Voided sales are
+excluded. A branch that sold nothing is left out rather than shown as zero: a branch with no sales is
+visible in the branch list, and a zero row would blur "no sales" with "not reported".
+
+**Files changed:**
+
+| File                                      | Purpose                                            |
+| ----------------------------------------- | -------------------------------------------------- |
+| `src/reports/reports.service.ts`          | `branchPerformance`: the grouped read and the sort |
+| `src/reports/reports.controller.ts`       | `GET /reports/branches`                            |
+| `src/reports/reports.module.ts`           | Module wiring                                      |
+| `src/app.module.ts`                       | Registers `ReportsModule`                          |
+| `test/unit/reports.service.spec.ts`       | Four service tests                                 |
+| `test/integration/reports-module.spec.ts` | Four tests over HTTP against PostgreSQL            |
+| `PROGRESS.md`                             | This entry                                         |
+
+**Acceptance criteria status:**
+
+| Criterion                     | Status | Evidence                                                   |
+| ----------------------------- | ------ | ---------------------------------------------------------- |
+| Each branch's count and money | Met    | Main two sales `38.00` net, Second one sale `10.00`        |
+| Largest net first             | Met    | Main before Second                                         |
+| Agrees with the sale totals   | Met    | The branch figure equals the sum of its sales              |
+| The window rule is shared     | Met    | A plain date is the Cairo day; a backwards window is `400` |
+| Another pharmacy sees nothing | Met    | Empty list for tenant B                                    |
+| No sales means no rows        | Met    | A 2020 window returns `[]`                                 |
+| Checks green                  | Met    | See below                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 23 suites, 204 tests passed |
+| `npm run test:integration` | 18 suites, 153 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Three new source files, one module registration, two test files and this entry.
+No migration, no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **The batch question is now a recorded decision, not a silent gap.** A sale decrements the item and not
+   the batch, so batch quantities reflect receipts only. Whether a sale should take the earliest-expiring
+   batch first, or whether the counter should choose the batch, is the owner's to decide.
+2. **No profit.** Cost price is not recorded, so estimated profit, which the specification asks for, waits
+   on the purchasing module.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-030, a tenant-level daily report across branches, one row per Cairo day with the count and
+the net for the whole pharmacy, which is the dashboard's top figure and the same shape as the branch
+report. No open decision needed.

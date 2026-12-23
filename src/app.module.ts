@@ -6,6 +6,7 @@ import { AuditModule } from './audit/audit.module';
 import { BranchesModule } from './branches/branches.module';
 import { CustomersModule } from './customers/customers.module';
 import { ProductsModule } from './products/products.module';
+import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { StockModule } from './stock/stock.module';
 import { TenantModule } from './tenant/tenant.module';
@@ -32,6 +33,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CustomersModule,
     StockModule,
     SalesModule,
+    ReportsModule,
     HealthModule,
   ],
 })

@@ -1,0 +1,104 @@
+import { Prisma } from '@prisma/client';
+import { ReportsService } from '../../src/reports/reports.service';
+import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
+
+const TENANT = 'tenant-1';
+const BRANCH_A = 'branch-a';
+const BRANCH_B = 'branch-b';
+
+function serviceWith(tx: Record<string, unknown>): ReportsService {
+  const tenantPrisma = {
+    run: jest.fn((_tenantId: string, work: (client: unknown) => unknown) => work(tx)),
+  } as unknown as TenantPrismaService;
+  return new ReportsService(tenantPrisma);
+}
+
+function baseTx(overrides: Record<string, unknown> = {}) {
+  return {
+    sale: {
+      groupBy: jest.fn().mockResolvedValue([
+        {
+          branchId: BRANCH_A,
+          _count: { _all: 3 },
+          _sum: {
+            subtotal: new Prisma.Decimal('120.50'),
+            discountTotal: new Prisma.Decimal('5.25'),
+            total: new Prisma.Decimal('115.25'),
+          },
+        },
+        {
+          branchId: BRANCH_B,
+          _count: { _all: 1 },
+          _sum: {
+            subtotal: new Prisma.Decimal('10.00'),
+            discountTotal: null,
+            total: new Prisma.Decimal('10.00'),
+          },
+        },
+      ]),
+    },
+    branch: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: BRANCH_A, name: 'Main' },
+        { id: BRANCH_B, name: 'Second' },
+      ]),
+    },
+    ...overrides,
+  };
+}
+
+describe('ReportsService', () => {
+  it('reports each branch with its money, largest net first', async () => {
+    const service = serviceWith(baseTx());
+
+    const rows = await service.branchPerformance(TENANT, { from: '2026-12-22', to: '2026-12-22' });
+
+    expect(rows.map((row) => row.branchName)).toEqual(['Main', 'Second']);
+    expect(rows[0]).toMatchObject({
+      branchId: BRANCH_A,
+      count: 3,
+      gross: '120.50',
+      discounts: '5.25',
+      net: '115.25',
+    });
+    expect(rows[1]).toMatchObject({ count: 1, gross: '10.00', discounts: '0.00', net: '10.00' });
+    expect(rows[0].from.toISOString()).toBe('2026-12-21T22:00:00.000Z');
+    expect(rows[0].until.toISOString()).toBe('2026-12-22T22:00:00.000Z');
+  });
+
+  it('counts only completed sales', async () => {
+    const tx = baseTx();
+    const service = serviceWith(tx);
+
+    await service.branchPerformance(TENANT, {});
+
+    expect(tx.sale.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ tenantId: TENANT, status: 'COMPLETED' }),
+      }),
+    );
+  });
+
+  it('defaults to the last thirty Cairo days', async () => {
+    const tx = baseTx();
+    const service = serviceWith(tx);
+
+    const rows = await service.branchPerformance(TENANT, {});
+    const where = (tx.sale.groupBy as jest.Mock).mock.calls[0][0].where;
+
+    const days = (where.createdAt.lt.getTime() - where.createdAt.gte.getTime()) / 86400000;
+    expect(days).toBe(30);
+    expect(where.createdAt.gte.getUTCHours()).toBe(22);
+    expect(rows[0].from.getTime()).toBe(where.createdAt.gte.getTime());
+  });
+
+  it('returns nothing when no branch sold anything', async () => {
+    const tx = baseTx({
+      sale: { groupBy: jest.fn().mockResolvedValue([]) },
+    });
+    const service = serviceWith(tx);
+
+    expect(await service.branchPerformance(TENANT, {})).toEqual([]);
+    expect(tx.branch.findMany).not.toHaveBeenCalled();
+  });
+});
