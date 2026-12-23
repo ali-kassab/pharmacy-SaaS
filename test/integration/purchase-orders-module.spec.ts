@@ -111,11 +111,13 @@ describe('purchase orders module (integration)', () => {
     await owner.$disconnect();
   });
 
-  function call(method: 'get' | 'post', path: string, body?: object) {
+  function call(method: 'get' | 'post' | 'put', path: string, body?: object) {
     const agent = request(app.getHttpServer());
     const asB = path.startsWith('B:');
     const url = path.replace(/^B:/, '');
-    const sent = (method === 'get' ? agent.get(url) : agent.post(url))
+    const request_ =
+      method === 'get' ? agent.get(url) : method === 'post' ? agent.post(url) : agent.put(url);
+    const sent = request_
       .set('x-dev-user-id', asB ? memberOfB : memberOfA)
       .set('x-tenant-id', asB ? tenantB : tenantA);
     return body === undefined ? sent : sent.send(body);
@@ -338,6 +340,86 @@ describe('purchase orders module (integration)', () => {
     expect(actions).toContain('purchase_order.cancelled');
     const sent = entries.find((entry) => entry.action === 'purchase_order.sent');
     expect(sent?.entityId).toBe(orderId);
+  });
+
+  it('rewrites a draft and removes the line that was dropped', async () => {
+    const draft = await call('post', `/branches/${branchA}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [
+        { productId: productOne, quantity: '4.000', unitCost: '10.0000' },
+        { productId: productTwo, quantity: '1.000', unitCost: '50.0000' },
+      ],
+    });
+    expect(draft.body.data.total).toBe('90.00');
+    const draftId = draft.body.data.id;
+
+    const response = await call('put', `/branches/${branchA}/purchase-orders/${draftId}/lines`, {
+      lines: [{ productId: productOne, quantity: '6.500', unitCost: '10.0000' }],
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.total).toBe('65.00');
+    expect(response.body.data.lines).toHaveLength(1);
+    expect(response.body.data.lines[0]).toMatchObject({
+      productId: productOne,
+      quantity: '6.500',
+      lineTotal: '65.00',
+    });
+
+    const stored = await owner.purchaseOrderLine.findMany({ where: { purchaseOrderId: draftId } });
+    expect(stored).toHaveLength(1);
+  });
+
+  it('refuses to rewrite an order that has already been sent', async () => {
+    const response = await call('put', `/branches/${branchA}/purchase-orders/${orderId}/lines`, {
+      lines: [{ productId: productOne, quantity: '1.000', unitCost: '1.0000' }],
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toBe('Only a draft order can be changed; this one is ORDERED');
+
+    const untouched = await owner.purchaseOrderLine.findMany({
+      where: { purchaseOrderId: orderId },
+    });
+    expect(untouched).toHaveLength(2);
+  });
+
+  it('refuses a rewrite with another pharmacy product, and an empty rewrite', async () => {
+    const draft = await call('post', `/branches/${branchA}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: productOne, quantity: '1.000', unitCost: '1.0000' }],
+    });
+
+    const foreign = await call(
+      'put',
+      `/branches/${branchA}/purchase-orders/${draft.body.data.id}/lines`,
+      {
+        lines: [
+          {
+            productId: '99999999-9999-7999-8999-999999999999',
+            quantity: '1.000',
+            unitCost: '1.0000',
+          },
+        ],
+      },
+    );
+    expect(foreign.status).toBe(404);
+
+    const empty = await call(
+      'put',
+      `/branches/${branchA}/purchase-orders/${draft.body.data.id}/lines`,
+      { lines: [] },
+    );
+    expect(empty.status).toBe(400);
+    expect(empty.body.message).toContain('lines must contain at least one line');
+  });
+
+  it('keeps another pharmacy from rewriting our draft', async () => {
+    const response = await call('put', `B:/branches/${branchB}/purchase-orders/${orderId}/lines`, {
+      lines: [{ productId: productOne, quantity: '1.000', unitCost: '1.0000' }],
+    });
+
+    expect(response.status).toBe(404);
   });
 
   it('shows what the branch still has on order, grouped by supplier', async () => {

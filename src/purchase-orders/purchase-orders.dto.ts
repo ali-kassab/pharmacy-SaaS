@@ -79,13 +79,8 @@ function readPlainDate(value: unknown, field: string, problems: string[]): Date 
   return parsed;
 }
 
-export function parseCreatePurchaseOrder(input: unknown): CreatePurchaseOrderInput {
-  const body = asRecord(input);
-  const problems: string[] = [];
-
-  const supplierId = readUuid(body.supplierId, 'supplierId', problems);
-
-  const rawLines = body.lines;
+/** The lines of an order, read the same way whether the order is being raised or rewritten. */
+function readLines(rawLines: unknown, problems: string[]): PurchaseOrderLineInput[] {
   const lines: PurchaseOrderLineInput[] = [];
   const seen = new Set<string>();
 
@@ -143,6 +138,17 @@ export function parseCreatePurchaseOrder(input: unknown): CreatePurchaseOrderInp
     });
   }
 
+  return lines;
+}
+
+export function parseCreatePurchaseOrder(input: unknown): CreatePurchaseOrderInput {
+  const body = asRecord(input);
+  const problems: string[] = [];
+
+  const supplierId = readUuid(body.supplierId, 'supplierId', problems);
+
+  const lines = readLines(body.lines, problems);
+
   const note =
     typeof body.note === 'string' && body.note.trim() !== '' ? body.note.trim() : undefined;
   if (note !== undefined && note.length > NOTE_MAX) {
@@ -163,6 +169,25 @@ export function parseCreatePurchaseOrder(input: unknown): CreatePurchaseOrderInp
     parsed.expectedAt = expectedAt;
   }
   return parsed;
+}
+
+/**
+ * Replacing the lines of a draft: the body carries the whole new set, not a patch.
+ *
+ * A draft is a working document, so the buyer sends what the order should contain now, and the lines
+ * that are missing from the body are the ones being removed.
+ */
+export function parseReplacePurchaseOrderLines(input: unknown): PurchaseOrderLineInput[] {
+  const body = asRecord(input);
+  const problems: string[] = [];
+
+  const lines = readLines(body.lines, problems);
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  return lines;
 }
 
 export interface ListPurchaseOrdersQuery {

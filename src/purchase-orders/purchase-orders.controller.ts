@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -75,6 +76,30 @@ export class PurchaseOrdersController {
   }
 
   /** Sends a draft to the supplier. Only a draft moves, and the order is never deleted. */
+  /** Rewrites a draft's lines. The body carries the whole new set; a missing line is a removed one. */
+  @Put(':id/lines')
+  async replaceLines(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ data: PurchaseOrderView }> {
+    this.assertBranchId(branchId);
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return {
+      data: await this.purchaseOrders.replaceLines(
+        context.tenantId,
+        context.userId,
+        branchId,
+        id,
+        body,
+      ),
+    };
+  }
+
   @Post(':id/send')
   @HttpCode(200)
   async send(

@@ -182,10 +182,46 @@ describe('purchasing schema (integration)', () => {
     ).rejects.toThrow(/permission denied|denied/i);
   });
 
-  it('does not let the application role delete a purchase order line', async () => {
-    await expect(
-      asTenant(tenantA, (tx) => tx.purchaseOrderLine.deleteMany({ where: { tenantId: tenantA } })),
-    ).rejects.toThrow(/permission denied|denied/i);
+  it('does not let the application role delete a line of a sent order', async () => {
+    // The order this suite raised is ORDERED, so the delete policy matches nothing: the row survives
+    // whatever the caller asks for. A draft's lines are a different matter, and the next test covers them.
+    const removed = await asTenant(tenantA, (tx) =>
+      tx.purchaseOrderLine.deleteMany({ where: { tenantId: tenantA, purchaseOrderId: orderId } }),
+    );
+
+    expect(removed.count).toBe(0);
+    const survivors = await owner.purchaseOrderLine.findMany({
+      where: { purchaseOrderId: orderId },
+    });
+    expect(survivors).toHaveLength(1);
+  });
+
+  it('lets the application role change the lines of a draft order', async () => {
+    const draft = await owner.purchaseOrder.create({
+      data: {
+        tenantId: tenantA,
+        branchId: branchA,
+        supplierId: supplierA,
+        status: 'DRAFT',
+      },
+    });
+    await owner.purchaseOrderLine.create({
+      data: {
+        tenantId: tenantA,
+        purchaseOrderId: draft.id,
+        productId: productA,
+        quantity: '1.000',
+        unitCost: '2.0000',
+        lineTotal: '2.00',
+      },
+    });
+
+    const removed = await asTenant(tenantA, (tx) =>
+      tx.purchaseOrderLine.deleteMany({ where: { tenantId: tenantA, purchaseOrderId: draft.id } }),
+    );
+
+    expect(removed.count).toBe(1);
+    await owner.purchaseOrder.delete({ where: { id: draft.id } });
   });
 
   it('lets the application role cancel a draft order instead of deleting it', async () => {

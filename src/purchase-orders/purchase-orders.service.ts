@@ -2,7 +2,11 @@ import { ConflictException, Injectable, NotFoundException } from '@nestjs/common
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
-import { parseCreatePurchaseOrder, parseListPurchaseOrdersQuery } from './purchase-orders.dto';
+import {
+  parseCreatePurchaseOrder,
+  parseListPurchaseOrdersQuery,
+  parseReplacePurchaseOrderLines,
+} from './purchase-orders.dto';
 
 export interface PurchaseOrderSummaryView {
   id: string;
@@ -415,6 +419,82 @@ export class PurchaseOrdersService {
     });
   }
 
+  /**
+   * Rewrites the lines of a draft. The body carries the whole new set, so a line that is missing from it
+   * is a line being removed.
+   *
+   * The database enforces the same rule the service checks: the application role may delete or update a
+   * line only while its parent order is a draft, so a bug here cannot rewrite what was sent to a
+   * supplier.
+   */
+  async replaceLines(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    orderId: string,
+    body: unknown,
+  ): Promise<PurchaseOrderView> {
+    const lines = parseReplacePurchaseOrderLines(body);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+      await this.assertDraft(tx, tenantId, branchId, orderId, 'changed');
+
+      const products = await tx.product.findMany({
+        where: { tenantId, id: { in: lines.map((line) => line.productId) } },
+        select: { id: true },
+      });
+      const known = new Set(products.map((product) => product.id));
+      const missing = lines.find((line) => !known.has(line.productId));
+      if (missing) {
+        throw new NotFoundException('Product not found in this pharmacy');
+      }
+
+      const priced = lines.map((line) => {
+        const quantity = new Prisma.Decimal(line.quantity);
+        const unitCost = new Prisma.Decimal(line.unitCost);
+        return {
+          productId: line.productId,
+          quantity,
+          unitCost,
+          lineTotal: toMoney(quantity.mul(unitCost)),
+        };
+      });
+
+      await tx.purchaseOrderLine.deleteMany({ where: { tenantId, purchaseOrderId: orderId } });
+
+      await tx.purchaseOrderLine.createMany({
+        data: priced.map((line) => ({
+          tenantId,
+          purchaseOrderId: orderId,
+          productId: line.productId,
+          quantity: line.quantity,
+          unitCost: line.unitCost,
+          lineTotal: line.lineTotal,
+        })),
+      });
+
+      const total = toMoney(
+        priced.reduce((sum, line) => sum.plus(line.lineTotal), new Prisma.Decimal(0)),
+      );
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'purchase_order.lines_changed',
+          entityType: 'purchase_order',
+          entityId: orderId,
+          metadata: { lineCount: priced.length, total: total.toFixed(2) },
+        },
+        tx,
+      );
+
+      return this.loadOrder(tx, tenantId, branchId, orderId);
+    });
+  }
+
   private async loadOrder(
     tx: Prisma.TransactionClient,
     tenantId: string,
@@ -479,7 +559,7 @@ export class PurchaseOrdersService {
     tenantId: string,
     branchId: string,
     orderId: string,
-    action: 'sent' | 'cancelled',
+    action: 'sent' | 'cancelled' | 'changed',
   ): Promise<void> {
     const order = await tx.purchaseOrder.findFirst({
       where: { id: orderId, tenantId, branchId },

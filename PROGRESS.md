@@ -2880,3 +2880,83 @@ dependency, no new column.
 **Next task:** T-036, receiving is the natural successor and it is blocked on the batch answer, so the next
 task is the one that does not need it: adjusting and removing a line on a draft order, which is what makes a
 mistaken draft fixable without cancelling and re-raising it. No open decision needed.
+
+---
+
+## Cycle 36: 23 December 2026, 23:02-23:08 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-036, correcting a draft order's lines
+
+**Why this task.** A draft is raised from a supplier's delivery note, and delivery notes have mistakes on them.
+Until now the only way to fix one was to cancel the draft and raise it again.
+
+**Scope completed:** `PUT /branches/:branchId/purchase-orders/:id/lines`. The body carries the whole new set
+of lines, not a patch, so a line missing from the body is a line being removed. The order total is recomputed
+from the new line totals and returned with the order. Only a draft can be rewritten; a sent or cancelled order
+is a `409` naming its status, and another pharmacy's branch or product is a `404`.
+
+**One judgment call, recorded plainly.** Cycle 31 revoked DELETE on `purchase_order_line` outright, which was
+stricter than section 9 asks and made a draft impossible to correct. A new migration replaces that blanket rule
+with a narrower one the database enforces itself: the application role may delete or update a line only while
+its parent order is still a draft. The single tenant policy on that table covered every command and policies of
+the same command combine with OR, so it is split into one policy per command, with the DELETE and UPDATE ones
+carrying the draft condition. Deleting the order itself is still impossible: no grant was added for it. The
+integration test now proves both halves: a line of a sent order survives a delete attempt, and a line of a draft
+does not.
+
+**Files changed:**
+
+| File                                                                | Purpose                                           |
+| ------------------------------------------------------------------- | ------------------------------------------------- |
+| `prisma/migrations/20261223231000_draft_line_editing/migration.sql` | Grant, per-command policies, draft-only rule      |
+| `src/purchase-orders/purchase-orders.dto.ts`                        | Line parsing shared by create and rewrite         |
+| `src/purchase-orders/purchase-orders.service.ts`                    | `replaceLines`                                    |
+| `src/purchase-orders/purchase-orders.controller.ts`                 | The endpoint                                      |
+| `test/unit/purchase-orders.service.spec.ts`                         | Four new tests, twenty-one in total               |
+| `test/integration/purchase-orders-module.spec.ts`                   | Four new tests, twenty-three in total             |
+| `test/integration/purchasing.spec.ts`                               | The line-deletion test now pins the narrower rule |
+| `docs/data-model.md`                                                | Section 6 states what may change and when         |
+| `PROGRESS.md`                                                       | This entry                                        |
+
+**Acceptance criteria status:**
+
+| Criterion                                        | Status | Evidence                                                             |
+| ------------------------------------------------ | ------ | -------------------------------------------------------------------- |
+| A draft's lines can be replaced                  | Met    | Two lines to one: total `90.00` becomes `65.00`, one row left        |
+| A removed line is really gone                    | Met    | One stored line after the rewrite                                    |
+| A sent order's lines cannot change               | Met    | `409`, and both original lines are still stored                      |
+| Another pharmacy cannot rewrite our draft        | Met    | `404`                                                                |
+| A foreign product or an empty rewrite is refused | Met    | `404` and `400`                                                      |
+| The database enforces the same rule              | Met    | Sent order's line survives a delete attempt; a draft's line does not |
+| Checks green                                     | Met    | See below                                                            |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 261 tests passed |
+| `npm run test:integration` | 21 suites, 199 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, three source files extended, three test files extended, one doc row
+and this entry. No dependency, no new column, no change to an existing endpoint's behaviour.
+
+**Blockers / risks:**
+
+1. **The narrower database rule is a change to what cycle 31 wrote.** It protects the same thing, issued
+   orders, and it is reversible with one migration, but it is the one decision in this cycle that was not
+   forced by the task itself.
+2. **Rewriting is delete-and-insert, so line ids change.** Nothing references a purchase order line yet, so it
+   is harmless today; a future receipt that pointed at a line would need this reconsidered first.
+3. **No way to change the supplier, the expected date or the note on a draft yet.** Only the lines.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here; it blocks receiving.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-037, the pharmacy-wide open order picture: the same reading as T-035 without a branch filter,
+for a buyer working across branches. It touches no stock and needs no open decision. Receiving remains the next
+substantial step and still waits on the batch answer.

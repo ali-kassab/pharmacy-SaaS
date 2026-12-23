@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../src/audit/audit.service';
 import { PurchaseOrdersService } from '../../src/purchase-orders/purchase-orders.service';
@@ -10,6 +10,7 @@ const BRANCH = '66666666-6666-7666-8666-666666666666';
 const SUPPLIER = '33333333-3333-7333-8333-333333333333';
 const PRODUCT = '44444444-4444-7444-8444-444444444444';
 const ORDER = '77777777-7777-7777-8777-777777777777';
+const OTHER_PRODUCT = '55555555-5555-7555-8555-555555555555';
 
 function serviceWith(tx: Tx): {
   service: PurchaseOrdersService;
@@ -35,7 +36,7 @@ interface Tx {
     findFirst: jest.Mock;
     updateMany: jest.Mock;
   };
-  purchaseOrderLine: { createMany: jest.Mock };
+  purchaseOrderLine: { createMany: jest.Mock; deleteMany: jest.Mock };
 }
 
 function baseTx(overrides: Partial<Tx> = {}): Tx {
@@ -57,7 +58,10 @@ function baseTx(overrides: Partial<Tx> = {}): Tx {
       findFirst: jest.fn().mockResolvedValue(null),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    purchaseOrderLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    purchaseOrderLine: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     ...overrides,
   };
 }
@@ -406,6 +410,100 @@ describe('PurchaseOrdersService', () => {
     const open = await service.open(TENANT, BRANCH);
 
     expect(open).toEqual({ branchId: BRANCH, orderCount: 0, total: '0.00', suppliers: [] });
+  });
+
+  it('rewrites a draft and recomputes its money', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({ status: 'DRAFT' })
+          .mockResolvedValueOnce(orderRow()),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      product: {
+        findMany: jest.fn().mockResolvedValue([{ id: PRODUCT }, { id: OTHER_PRODUCT }]),
+      },
+    });
+    const { service, audit } = serviceWith(tx);
+
+    const rewritten = await service.replaceLines(TENANT, USER, BRANCH, ORDER, {
+      lines: [{ productId: OTHER_PRODUCT, quantity: '2.000', unitCost: '5.1250' }],
+    });
+
+    expect(rewritten.id).toBe(ORDER);
+    expect(tx.purchaseOrderLine.deleteMany).toHaveBeenCalledWith({
+      where: { tenantId: TENANT, purchaseOrderId: ORDER },
+    });
+    expect(tx.purchaseOrderLine.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          tenantId: TENANT,
+          purchaseOrderId: ORDER,
+          productId: OTHER_PRODUCT,
+          quantity: new Prisma.Decimal('2.000'),
+          unitCost: new Prisma.Decimal('5.1250'),
+          lineTotal: new Prisma.Decimal('10.25'),
+        },
+      ],
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'purchase_order.lines_changed',
+        entityId: ORDER,
+        metadata: { lineCount: 1, total: '10.25' },
+      }),
+      tx,
+    );
+  });
+
+  it('refuses to rewrite an order that has been sent', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ status: 'ORDERED' }),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.replaceLines(TENANT, USER, BRANCH, ORDER, {
+        lines: [{ productId: PRODUCT, quantity: '1.000', unitCost: '1.0000' }],
+      }),
+    ).rejects.toThrow('Only a draft order can be changed; this one is ORDERED');
+    expect(tx.purchaseOrderLine.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses to rewrite a draft with a product from another pharmacy', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ status: 'DRAFT' }),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      product: { findMany: jest.fn().mockResolvedValue([]) },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.replaceLines(TENANT, USER, BRANCH, ORDER, {
+        lines: [{ productId: OTHER_PRODUCT, quantity: '1.000', unitCost: '1.0000' }],
+      }),
+    ).rejects.toThrow(NotFoundException);
+    expect(tx.purchaseOrderLine.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty rewrite', async () => {
+    const { service } = serviceWith(baseTx());
+
+    await expect(
+      service.replaceLines(TENANT, USER, BRANCH, ORDER, { lines: [] }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('reads an order that is not there as not found', async () => {
