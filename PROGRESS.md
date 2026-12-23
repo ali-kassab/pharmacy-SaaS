@@ -2724,3 +2724,85 @@ added, this entry. No migration, no dependency, no change to an existing endpoin
 
 **Next task:** T-034, the order's status: send a draft to the supplier and cancel one, with the allowed
 transitions written in code and tested, and no deletion. No open decision needed.
+
+---
+
+## Cycle 34: 23 December 2026, 20:04-20:10 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-034, sending and cancelling a purchase order
+
+**Why this task.** A draft that cannot leave the building is not an order. This cycle gives the draft the
+two moves it needs and writes down what each one means.
+
+**Scope completed:** `POST /branches/:branchId/purchase-orders/:id/send` and
+`POST /branches/:branchId/purchase-orders/:id/cancel`.
+
+Sending records the day the order went to the supplier: the status becomes `ORDERED` and `ordered_at` is set
+to the moment of the request. Cancelling marks a draft `CANCELLED` and keeps the row. Only a draft moves in
+either direction, so a second send, a cancellation of a sent order and a send of a cancelled order are all a
+`409` that names the status the order is actually in.
+
+Both moves are conditional updates on `status = 'DRAFT'` rather than a read followed by a write, so two
+people pressing send at the same moment cannot both succeed: the second one gets "the order changed while it
+was being sent" and nothing is sent twice. The audit log records `purchase_order.sent` with the ordered
+timestamp and `purchase_order.cancelled` with the status it moved from.
+
+Cancelling a **sent** order is deliberately not allowed here. Once the supplier has it, the correction is a
+reversing record, which is section 9's rule and belongs with receiving, not with this task.
+
+**Files changed:**
+
+| File                                                | Purpose                                                  |
+| --------------------------------------------------- | -------------------------------------------------------- |
+| `src/purchase-orders/purchase-orders.service.ts`    | `send`, `cancel`, a shared order reader, the draft guard |
+| `src/purchase-orders/purchase-orders.controller.ts` | The two endpoints                                        |
+| `test/unit/purchase-orders.service.spec.ts`         | Six new tests, fourteen in total                         |
+| `test/integration/purchase-orders-module.spec.ts`   | Six new tests, sixteen in total                          |
+| `docs/data-model.md`                                | Section 6 now names the transitions                      |
+| `PROGRESS.md`                                       | This entry                                               |
+
+**Acceptance criteria status:**
+
+| Criterion                              | Status | Evidence                                                                |
+| -------------------------------------- | ------ | ----------------------------------------------------------------------- |
+| A draft can be sent                    | Met    | `200`, status `ORDERED`, `orderedAt` set in the row                     |
+| Sending twice is refused               | Met    | `409` "Only a draft order can be sent; this one is ORDERED"             |
+| A draft can be cancelled and is kept   | Met    | `200`, status `CANCELLED`, row still present                            |
+| A sent order cannot be cancelled here  | Met    | `409` naming `ORDERED`                                                  |
+| A cancelled order cannot be sent       | Met    | `409` naming `CANCELLED`                                                |
+| Another pharmacy cannot move the order | Met    | `404` on both endpoints                                                 |
+| Two simultaneous sends cannot both win | Met    | Conditional update, covered by a unit test on the zero-count path       |
+| The moves reach the audit log          | Met    | `purchase_order.sent` on this order, `purchase_order.cancelled` present |
+| Checks green                           | Met    | See below                                                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 254 tests passed |
+| `npm run test:integration` | 21 suites, 191 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test files extended, one doc row and this entry.
+No migration, no dependency, no new column.
+
+**Blockers / risks:**
+
+1. **`PARTIALLY_RECEIVED` and `RECEIVED` still have no way in.** The enum holds them and nothing sets them;
+   receiving is the task that does, and it needs the batch answer.
+2. **A sent order cannot be corrected yet.** Cancelling it or adjusting its lines after the supplier has it
+   is the reversing-record work, not built.
+3. **A draft's lines still cannot be edited.** A wrong draft is cancelled and raised again, which is honest
+   but wasteful for a long order.
+4. **The batch question from cycle 29 is still open with the owner.** It does not block this task and it
+   blocks receiving.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-035, reading what is on order: a per-supplier and per-branch view of orders still open,
+which is the delivery picture the purchasing screens show before receiving exists. It touches no stock and
+needs no open decision.

@@ -11,7 +11,7 @@ const SUPPLIER = '33333333-3333-7333-8333-333333333333';
 const PRODUCT = '44444444-4444-7444-8444-444444444444';
 const ORDER = '77777777-7777-7777-8777-777777777777';
 
-function serviceWith(tx: Record<string, unknown>): {
+function serviceWith(tx: Tx): {
   service: PurchaseOrdersService;
   audit: { record: jest.Mock };
 } {
@@ -25,7 +25,20 @@ function serviceWith(tx: Record<string, unknown>): {
   };
 }
 
-function baseTx(overrides: Record<string, unknown> = {}) {
+interface Tx {
+  branch: { findFirst: jest.Mock };
+  supplier: { findFirst: jest.Mock };
+  product: { findMany: jest.Mock };
+  purchaseOrder: {
+    create: jest.Mock;
+    findMany: jest.Mock;
+    findFirst: jest.Mock;
+    updateMany: jest.Mock;
+  };
+  purchaseOrderLine: { createMany: jest.Mock };
+}
+
+function baseTx(overrides: Partial<Tx> = {}): Tx {
   return {
     branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH }) },
     supplier: {
@@ -42,8 +55,33 @@ function baseTx(overrides: Record<string, unknown> = {}) {
       }),
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     purchaseOrderLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    ...overrides,
+  };
+}
+
+function orderRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: ORDER,
+    branchId: BRANCH,
+    supplierId: SUPPLIER,
+    status: 'DRAFT',
+    orderedAt: null,
+    expectedAt: null,
+    note: null,
+    createdAt: new Date('2026-12-23T15:00:00Z'),
+    supplier: { name: 'Nile Medical' },
+    lines: [
+      {
+        productId: PRODUCT,
+        quantity: new Prisma.Decimal('12.500'),
+        unitCost: new Prisma.Decimal('18.2750'),
+        lineTotal: new Prisma.Decimal('228.44'),
+        product: { name: 'Panadol' },
+      },
+    ],
     ...overrides,
   };
 }
@@ -145,6 +183,134 @@ describe('PurchaseOrdersService', () => {
     await expect(service.get(TENANT, BRANCH, ORDER)).rejects.toThrow(NotFoundException);
   });
 
+  it('sends a draft and records the day it was sent', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({ status: 'DRAFT' })
+          .mockResolvedValueOnce(
+            orderRow({ status: 'ORDERED', orderedAt: new Date('2026-12-23T18:00:00Z') }),
+          ),
+        findMany: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    const { service, audit } = serviceWith(tx);
+
+    const sent = await service.send(TENANT, USER, BRANCH, ORDER);
+
+    expect(sent.status).toBe('ORDERED');
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith({
+      where: { id: ORDER, tenantId: TENANT, branchId: BRANCH, status: 'DRAFT' },
+      data: { status: 'ORDERED', orderedAt: expect.any(Date) },
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'purchase_order.sent',
+        entityId: ORDER,
+        metadata: { orderedAt: expect.any(String) },
+      }),
+      tx,
+    );
+  });
+
+  it('refuses to send an order that is no longer a draft', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ status: 'ORDERED' }),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(service.send(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(
+      'Only a draft order can be sent; this one is ORDERED',
+    );
+    expect(tx.purchaseOrder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses to send when the order moved between the read and the write', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ status: 'DRAFT' }),
+        findMany: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+    });
+    const { service, audit } = serviceWith(tx);
+
+    await expect(service.send(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(
+      'The order changed while it was being sent; reload it and try again',
+    );
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('cancels a draft and keeps it', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({ status: 'DRAFT' })
+          .mockResolvedValueOnce(orderRow({ status: 'CANCELLED' })),
+        findMany: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    const { service, audit } = serviceWith(tx);
+
+    const cancelled = await service.cancel(TENANT, USER, BRANCH, ORDER);
+
+    expect(cancelled.status).toBe('CANCELLED');
+    expect(tx.purchaseOrder.updateMany).toHaveBeenCalledWith({
+      where: { id: ORDER, tenantId: TENANT, branchId: BRANCH, status: 'DRAFT' },
+      data: { status: 'CANCELLED' },
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'purchase_order.cancelled',
+        metadata: { from: 'DRAFT' },
+      }),
+      tx,
+    );
+  });
+
+  it('refuses to cancel a sent order', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ status: 'ORDERED' }),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(service.cancel(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(
+      'Only a draft order can be cancelled; this one is ORDERED',
+    );
+  });
+
+  it('treats an order that is not there as not found on send and cancel', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn(),
+        updateMany: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await expect(service.send(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(NotFoundException);
+    await expect(service.cancel(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(NotFoundException);
+  });
+
   it('reads an order that is not there as not found', async () => {
     const { service } = serviceWith(baseTx());
 
@@ -156,6 +322,7 @@ describe('PurchaseOrdersService', () => {
       purchaseOrder: {
         create: jest.fn(),
         findFirst: jest.fn(),
+        updateMany: jest.fn(),
         findMany: jest.fn().mockResolvedValue([
           {
             id: ORDER,

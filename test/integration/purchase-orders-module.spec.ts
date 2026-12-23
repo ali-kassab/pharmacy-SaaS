@@ -258,6 +258,88 @@ describe('purchase orders module (integration)', () => {
     );
   });
 
+  it('sends a draft to the supplier and records the day it was sent', async () => {
+    const response = await call('post', `/branches/${branchA}/purchase-orders/${orderId}/send`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.status).toBe('ORDERED');
+    expect(response.body.data.orderedAt).toBeTruthy();
+
+    const stored = await owner.purchaseOrder.findUnique({ where: { id: orderId } });
+    expect(stored?.status).toBe('ORDERED');
+    expect(stored?.orderedAt).not.toBeNull();
+  });
+
+  it('refuses to send the same order twice', async () => {
+    const response = await call('post', `/branches/${branchA}/purchase-orders/${orderId}/send`);
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toBe('Only a draft order can be sent; this one is ORDERED');
+  });
+
+  it('cancels a draft and keeps the row', async () => {
+    const draft = await call('post', `/branches/${branchA}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: productTwo, quantity: '1.000', unitCost: '10.0000' }],
+    });
+    expect(draft.status).toBe(201);
+
+    const response = await call(
+      'post',
+      `/branches/${branchA}/purchase-orders/${draft.body.data.id}/cancel`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.status).toBe('CANCELLED');
+
+    const stored = await owner.purchaseOrder.findUnique({ where: { id: draft.body.data.id } });
+    expect(stored?.status).toBe('CANCELLED');
+  });
+
+  it('refuses to cancel a sent order and to send a cancelled one', async () => {
+    const cancelSent = await call('post', `/branches/${branchA}/purchase-orders/${orderId}/cancel`);
+    expect(cancelSent.status).toBe(409);
+    expect(cancelSent.body.message).toBe(
+      'Only a draft order can be cancelled; this one is ORDERED',
+    );
+
+    const cancelled = await call('post', `/branches/${branchA}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: productOne, quantity: '2.000', unitCost: '5.0000' }],
+    });
+    await call('post', `/branches/${branchA}/purchase-orders/${cancelled.body.data.id}/cancel`);
+
+    const sendCancelled = await call(
+      'post',
+      `/branches/${branchA}/purchase-orders/${cancelled.body.data.id}/send`,
+    );
+    expect(sendCancelled.status).toBe(409);
+    expect(sendCancelled.body.message).toBe(
+      'Only a draft order can be sent; this one is CANCELLED',
+    );
+  });
+
+  it('keeps another pharmacy from sending or cancelling our order', async () => {
+    const send = await call('post', `B:/branches/${branchB}/purchase-orders/${orderId}/send`);
+    expect(send.status).toBe(404);
+
+    const cancel = await call('post', `B:/branches/${branchB}/purchase-orders/${orderId}/cancel`);
+    expect(cancel.status).toBe(404);
+  });
+
+  it('records the send and the cancellation in the audit log', async () => {
+    const entries = await owner.auditLog.findMany({
+      where: { tenantId: tenantA, entityType: 'purchase_order' },
+      orderBy: { createdAt: 'asc' },
+    });
+    const actions = entries.map((entry) => entry.action);
+
+    expect(actions).toContain('purchase_order.sent');
+    expect(actions).toContain('purchase_order.cancelled');
+    const sent = entries.find((entry) => entry.action === 'purchase_order.sent');
+    expect(sent?.entityId).toBe(orderId);
+  });
+
   it('refuses a malformed branch and order id', async () => {
     const badBranch = await call('get', '/branches/not-a-uuid/purchase-orders');
     expect(badBranch.status).toBe(400);

@@ -110,57 +110,96 @@ export class PurchaseOrdersService {
   async get(tenantId: string, branchId: string, orderId: string): Promise<PurchaseOrderView> {
     return this.tenantPrisma.run(tenantId, async (tx) => {
       await this.assertBranch(tx, tenantId, branchId);
+      return this.loadOrder(tx, tenantId, branchId, orderId);
+    });
+  }
 
-      const order = await tx.purchaseOrder.findFirst({
-        where: { id: orderId, tenantId, branchId },
-        select: {
-          id: true,
-          branchId: true,
-          supplierId: true,
-          status: true,
-          orderedAt: true,
-          expectedAt: true,
-          note: true,
-          createdAt: true,
-          supplier: { select: { name: true } },
-          lines: {
-            select: {
-              productId: true,
-              quantity: true,
-              unitCost: true,
-              lineTotal: true,
-              product: { select: { name: true } },
-            },
-            orderBy: { product: { name: 'asc' } },
-          },
-        },
+  /**
+   * Sends a draft to the supplier: it becomes an order with the day it was sent recorded.
+   *
+   * The status change is a conditional update, so two people pressing send at the same moment cannot
+   * both succeed and send the same order twice: the database decides, and the loser is told the order
+   * has already moved.
+   */
+  async send(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    orderId: string,
+  ): Promise<PurchaseOrderView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+      await this.assertDraft(tx, tenantId, branchId, orderId, 'sent');
+
+      const orderedAt = new Date();
+      const moved = await tx.purchaseOrder.updateMany({
+        where: { id: orderId, tenantId, branchId, status: 'DRAFT' },
+        data: { status: 'ORDERED', orderedAt },
       });
-
-      if (!order) {
-        throw new NotFoundException('Purchase order not found');
+      if (moved.count === 0) {
+        throw new ConflictException(
+          'The order changed while it was being sent; reload it and try again',
+        );
       }
 
-      return {
-        id: order.id,
-        branchId: order.branchId,
-        supplierId: order.supplierId,
-        supplierName: order.supplier.name,
-        status: order.status,
-        orderedAt: order.orderedAt,
-        expectedAt: order.expectedAt,
-        note: order.note,
-        total: toMoney(
-          order.lines.reduce((sum, line) => sum.plus(line.lineTotal), new Prisma.Decimal(0)),
-        ).toFixed(2),
-        createdAt: order.createdAt,
-        lines: order.lines.map((line) => ({
-          productId: line.productId,
-          productName: line.product.name,
-          quantity: line.quantity.toFixed(3),
-          unitCost: line.unitCost.toFixed(4),
-          lineTotal: line.lineTotal.toFixed(2),
-        })),
-      };
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'purchase_order.sent',
+          entityType: 'purchase_order',
+          entityId: orderId,
+          metadata: { orderedAt: orderedAt.toISOString() },
+        },
+        tx,
+      );
+
+      return this.loadOrder(tx, tenantId, branchId, orderId);
+    });
+  }
+
+  /**
+   * Cancels a draft. Nothing has been promised to the supplier yet, so the order is marked cancelled
+   * and kept, never deleted.
+   *
+   * A sent order is not cancelled here. Once the supplier has it, the correction is a reversing
+   * record rather than a change of what was sent, which is section 9's rule and a later task.
+   */
+  async cancel(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    orderId: string,
+  ): Promise<PurchaseOrderView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+      await this.assertDraft(tx, tenantId, branchId, orderId, 'cancelled');
+
+      const moved = await tx.purchaseOrder.updateMany({
+        where: { id: orderId, tenantId, branchId, status: 'DRAFT' },
+        data: { status: 'CANCELLED' },
+      });
+      if (moved.count === 0) {
+        throw new ConflictException(
+          'The order changed while it was being cancelled; reload it and try again',
+        );
+      }
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'purchase_order.cancelled',
+          entityType: 'purchase_order',
+          entityId: orderId,
+          metadata: { from: 'DRAFT' },
+        },
+        tx,
+      );
+
+      return this.loadOrder(tx, tenantId, branchId, orderId);
     });
   }
 
@@ -277,6 +316,86 @@ export class PurchaseOrdersService {
           })),
       };
     });
+  }
+
+  private async loadOrder(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    orderId: string,
+  ): Promise<PurchaseOrderView> {
+    const order = await tx.purchaseOrder.findFirst({
+      where: { id: orderId, tenantId, branchId },
+      select: {
+        id: true,
+        branchId: true,
+        supplierId: true,
+        status: true,
+        orderedAt: true,
+        expectedAt: true,
+        note: true,
+        createdAt: true,
+        supplier: { select: { name: true } },
+        lines: {
+          select: {
+            productId: true,
+            quantity: true,
+            unitCost: true,
+            lineTotal: true,
+            product: { select: { name: true } },
+          },
+          orderBy: { product: { name: 'asc' } },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundException('Purchase order not found');
+    }
+
+    return {
+      id: order.id,
+      branchId: order.branchId,
+      supplierId: order.supplierId,
+      supplierName: order.supplier.name,
+      status: order.status,
+      orderedAt: order.orderedAt,
+      expectedAt: order.expectedAt,
+      note: order.note,
+      total: toMoney(
+        order.lines.reduce((sum, line) => sum.plus(line.lineTotal), new Prisma.Decimal(0)),
+      ).toFixed(2),
+      createdAt: order.createdAt,
+      lines: order.lines.map((line) => ({
+        productId: line.productId,
+        productName: line.product.name,
+        quantity: line.quantity.toFixed(3),
+        unitCost: line.unitCost.toFixed(4),
+        lineTotal: line.lineTotal.toFixed(2),
+      })),
+    };
+  }
+
+  /** Only a draft moves: a sent order is already with the supplier and a cancelled one is finished. */
+  private async assertDraft(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    orderId: string,
+    action: 'sent' | 'cancelled',
+  ): Promise<void> {
+    const order = await tx.purchaseOrder.findFirst({
+      where: { id: orderId, tenantId, branchId },
+      select: { status: true },
+    });
+    if (!order) {
+      throw new NotFoundException('Purchase order not found');
+    }
+    if (order.status !== 'DRAFT') {
+      throw new ConflictException(
+        `Only a draft order can be ${action}; this one is ${order.status}`,
+      );
+    }
   }
 
   private async assertBranch(

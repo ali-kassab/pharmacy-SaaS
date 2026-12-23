@@ -63,6 +63,42 @@ export class PurchaseOrdersController {
     return { data: await this.purchaseOrders.get(this.context(request).tenantId, branchId, id) };
   }
 
+  /** Sends a draft to the supplier. Only a draft moves, and the order is never deleted. */
+  @Post(':id/send')
+  @HttpCode(200)
+  async send(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+  ): Promise<{ data: PurchaseOrderView }> {
+    this.assertBranchId(branchId);
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return {
+      data: await this.purchaseOrders.send(context.tenantId, context.userId, branchId, id),
+    };
+  }
+
+  /** Cancels a draft. A sent order is corrected by a reversing record, not cancelled here. */
+  @Post(':id/cancel')
+  @HttpCode(200)
+  async cancel(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+  ): Promise<{ data: PurchaseOrderView }> {
+    this.assertBranchId(branchId);
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return {
+      data: await this.purchaseOrders.cancel(context.tenantId, context.userId, branchId, id),
+    };
+  }
+
   @Post()
   @HttpCode(201)
   async create(
