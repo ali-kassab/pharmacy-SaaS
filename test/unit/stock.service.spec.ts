@@ -320,4 +320,79 @@ describe('StockService.transfer', () => {
       await expect(service.movements(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('batches', () => {
+    function batchesTx(findMany: jest.Mock) {
+      return baseTx({ stockBatch: { upsert: jest.fn(), findMany } });
+    }
+
+    it('returns batches soonest expiry first with the expiry as a calendar day', async () => {
+      const findMany = jest.fn().mockResolvedValue([
+        {
+          id: 'batch-1',
+          productId: PRODUCT,
+          batchNumber: 'B-1',
+          expiryDate: new Date('2020-01-31T00:00:00Z'),
+          quantity: new Prisma.Decimal('4'),
+          product: { name: 'Panadol' },
+        },
+        {
+          id: 'batch-2',
+          productId: PRODUCT,
+          batchNumber: 'B-2',
+          expiryDate: null,
+          quantity: new Prisma.Decimal('2.5'),
+          product: { name: 'Panadol' },
+        },
+      ]);
+      const service = serviceWith(batchesTx(findMany));
+
+      const rows = await service.batches(TENANT, BRANCH, {});
+
+      expect(rows).toEqual([
+        {
+          id: 'batch-1',
+          productId: PRODUCT,
+          productName: 'Panadol',
+          batchNumber: 'B-1',
+          expiryDate: '2020-01-31',
+          quantity: '4.000',
+          expired: true,
+        },
+        {
+          id: 'batch-2',
+          productId: PRODUCT,
+          productName: 'Panadol',
+          batchNumber: 'B-2',
+          expiryDate: null,
+          quantity: '2.500',
+          expired: false,
+        },
+      ]);
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+          take: 100,
+        }),
+      );
+    });
+
+    it('filters by expiry cut-off', async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(batchesTx(findMany));
+
+      await service.batches(TENANT, BRANCH, { expiring: '2026-12-31' });
+
+      expect(findMany.mock.calls[0][0].where.expiryDate).toEqual({
+        lte: new Date('2026-12-31T00:00:00Z'),
+      });
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const tx = baseTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } });
+      const service = serviceWith(tx);
+
+      await expect(service.batches(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

@@ -1,8 +1,21 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { DISPLAY_TIME_ZONE } from '../common/date-window';
+import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseBatchesQuery } from './batches-query.dto';
 import { parseMovementsQuery } from './stock-query.dto';
 import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
+
+export interface BatchView {
+  id: string;
+  productId: string;
+  productName: string;
+  batchNumber: string;
+  expiryDate: string | null;
+  quantity: string;
+  expired: boolean;
+}
 
 export interface MovementView {
   id: string;
@@ -57,6 +70,54 @@ export class StockService {
         quantity: row.quantity.toFixed(3),
         updatedAt: row.updatedAt,
       }));
+    });
+  }
+
+  /**
+   * The batches at one branch, soonest expiry first, which is the weekly shelf check.
+   *
+   * A batch with no expiry date sorts last: it cannot be reviewed against a date, so it belongs at the
+   * end rather than in the middle of the urgent rows. `expired` is computed against today in the display
+   * timezone, so a box that expires today reads as still usable until the day is over.
+   */
+  async batches(tenantId: string, branchId: string, query: unknown): Promise<BatchView[]> {
+    const { productId, expiringBy, limit } = parseBatchesQuery(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const rows = await tx.stockBatch.findMany({
+        where: {
+          tenantId,
+          branchId,
+          ...(productId === undefined ? {} : { productId }),
+          ...(expiringBy === undefined ? {} : { expiryDate: { lte: expiringBy } }),
+        },
+        orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+        take: limit,
+        select: {
+          id: true,
+          productId: true,
+          batchNumber: true,
+          expiryDate: true,
+          quantity: true,
+          product: { select: { name: true } },
+        },
+      });
+
+      return rows.map((row) => {
+        const expiry = row.expiryDate === null ? null : row.expiryDate.toISOString().slice(0, 10);
+        return {
+          id: row.id,
+          productId: row.productId,
+          productName: row.product.name,
+          batchNumber: row.batchNumber,
+          expiryDate: expiry,
+          quantity: row.quantity.toFixed(3),
+          expired: expiry !== null && expiry < today,
+        };
+      });
     });
   }
 

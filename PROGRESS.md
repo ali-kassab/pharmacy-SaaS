@@ -2271,3 +2271,75 @@ three test files, this entry. No migration, no dependency, no secret.
 **Next task:** T-028, the expiry report: `GET /branches/:branchId/stock/batches?expiring=YYYY-MM-DD`, the
 batches at a branch with their expiry dates and quantities, oldest expiry first, which is the shelf check a
 pharmacy runs weekly. No open decision needed.
+
+## Cycle 28: 23 December 2026, 04:50-05:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-028, the expiry report
+
+**Why this task.** Batches have carried expiry dates since cycle 12 and nothing could list them. The weekly
+shelf check a pharmacy actually runs is "what expires soon", and until now that needed a database console.
+
+**Scope completed:** `GET /branches/:branchId/stock/batches`. The batches at one branch, soonest expiry
+first, each with the product name, the batch number, the expiry date as a calendar day, the quantity, and
+whether it has already expired. Optional product filter, an optional `expiring=YYYY-MM-DD` cut-off, and a
+page size of 100 by default and 500 at most.
+
+`expiring` takes a plain calendar day, not a timestamp, because an expiry date is a date: a box that expires
+on 31 December expires on that day in the pharmacy, and pushing it through a timezone would move the
+boundary for no reason. A timestamp in that parameter is refused rather than truncated. A batch with no
+expiry date sorts last, because it cannot be reviewed against a date and does not belong among the urgent
+rows. `expired` is computed against today in the display timezone, so a batch expiring today still reads as
+usable until the day is over.
+
+**Files changed:**
+
+| File                                    | Purpose                                                 |
+| --------------------------------------- | ------------------------------------------------------- |
+| `src/stock/batches-query.dto.ts`        | Cut-off, product filter and limit                       |
+| `src/stock/stock.service.ts`            | `batches`: ordering with undated last, the expired flag |
+| `src/stock/stock.controller.ts`         | `GET /branches/:branchId/stock/batches`                 |
+| `test/unit/batches-query.dto.spec.ts`   | Six parsing tests                                       |
+| `test/unit/stock.service.spec.ts`       | Three service tests                                     |
+| `test/integration/stock-module.spec.ts` | Three tests over HTTP against PostgreSQL                |
+| `PROGRESS.md`                           | This entry                                              |
+
+**Acceptance criteria status:**
+
+| Criterion                           | Status | Evidence                                                             |
+| ----------------------------------- | ------ | -------------------------------------------------------------------- |
+| Batches listed soonest expiry first | Met    | The 2020 batch first, dates ascending afterwards                     |
+| Undated batches last                | Met    | The undated batch is the last row                                    |
+| Expired batches flagged             | Met    | `expired: true` on the 2020 batch, false on the 2030 one             |
+| The cut-off day filters             | Met    | `expiring=2026-12-31` keeps the expired batch and drops the 2030 one |
+| A timestamp is refused as a cut-off | Met    | `400` for `31-12-2026` and for an ISO timestamp                      |
+| Another pharmacy cannot read them   | Met    | `404`                                                                |
+| Checks green                        | Met    | See below                                                            |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 22 suites, 200 tests passed |
+| `npm run test:integration` | 17 suites, 149 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One new query file, two source files extended, three test files and this entry.
+No migration, no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **No stock value or alert threshold.** The report lists what expires; it does not warn, notify or value
+   the stock. Section 8's alerts are a separate task.
+2. **A batch's quantity is not reconciled against its movements.** The batch quantity is maintained by the
+   receipt path only; a sale decrements the item, not the batch. That is a real gap for batch-level expiry
+   handling and needs a decision on whether sales pick a batch.
+3. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-029, giving a sale the choice of batch: when a product has batches with expiry dates, the
+sale takes the earliest-expiring one first and decrements the batch alongside the item, which closes the
+gap recorded above. It needs no open decision.

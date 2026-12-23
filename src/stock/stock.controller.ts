@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { MovementView, StockService, StockView } from './stock.service';
+import { BatchView, MovementView, StockService, StockView } from './stock.service';
 
 /** Stock at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/stock')
@@ -33,6 +33,15 @@ export class StockController {
     @Param('branchId') branchId: string,
   ): Promise<{ data: StockView[] }> {
     return { data: await this.stock.list(this.context(request).tenantId, branchId) };
+  }
+
+  @Get('batches')
+  async batches(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: BatchView[] }> {
+    return { data: await this.stock.batches(this.context(request).tenantId, branchId, query) };
   }
 
   @Get('movements')

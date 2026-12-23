@@ -337,4 +337,91 @@ describe('stock module (integration)', () => {
     expect(foreign.status).toBe(404);
     expect(foreign.body.message).toMatch(/Branch not found/);
   });
+
+  it('lists batches soonest expiry first, expired ones flagged', async () => {
+    await request(app.getHttpServer())
+      .post(`/branches/${branchA}/stock/receive`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({
+        productId: productA,
+        quantity: '1.000',
+        batchNumber: 'OLD',
+        expiryDate: '2020-01-31',
+      });
+    await request(app.getHttpServer())
+      .post(`/branches/${branchA}/stock/receive`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({
+        productId: productA,
+        quantity: '1.000',
+        batchNumber: 'NEW',
+        expiryDate: '2030-06-30',
+      });
+    await request(app.getHttpServer())
+      .post(`/branches/${branchA}/stock/receive`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ productId: productA, quantity: '1.000', batchNumber: 'NODATE' });
+
+    const response = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/batches`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as {
+      batchNumber: string;
+      expiryDate: string | null;
+      expired: boolean;
+    }[];
+
+    // The suite created other batches earlier, so assert the shape of the order rather than a fixed list:
+    // the expired batch first, the undated one last, and dates ascending in between.
+    expect(rows[0]).toMatchObject({ batchNumber: 'OLD', expiryDate: '2020-01-31', expired: true });
+    expect(rows[rows.length - 1]).toMatchObject({
+      batchNumber: 'NODATE',
+      expiryDate: null,
+      expired: false,
+    });
+
+    const dated = rows
+      .filter((row) => row.expiryDate !== null)
+      .map((row) => row.expiryDate as string);
+    expect(dated).toEqual([...dated].sort());
+    expect(rows.some((row) => row.batchNumber === 'NEW' && row.expired === false)).toBe(true);
+  });
+
+  it('filters the expiry report to a cut-off day', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/batches?expiring=2026-12-31`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as { batchNumber: string; expiryDate: string | null }[];
+    expect(rows.map((row) => row.batchNumber)).toContain('OLD');
+    expect(rows.every((row) => row.expiryDate !== null && row.expiryDate <= '2026-12-31')).toBe(
+      true,
+    );
+    expect(rows.map((row) => row.batchNumber)).not.toContain('NEW');
+  });
+
+  it('refuses a malformed expiry cut-off and keeps another pharmacy out', async () => {
+    const malformed = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/batches?expiring=31-12-2026`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.message).toContain(
+      'expiring must be a real calendar date in YYYY-MM-DD form',
+    );
+
+    const foreign = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/stock/batches`)
+      .set('x-dev-user-id', memberOfB)
+      .set('x-tenant-id', tenantB);
+    expect(foreign.status).toBe(404);
+  });
 });
