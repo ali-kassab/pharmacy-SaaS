@@ -9,6 +9,7 @@ import { ProductsModule } from './products/products.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { StockModule } from './stock/stock.module';
+import { SuppliersModule } from './suppliers/suppliers.module';
 import { TenantModule } from './tenant/tenant.module';
 import { CommonModule } from './common/common.module';
 import { RequestIdMiddleware } from './common/request-id.middleware';
@@ -31,6 +32,7 @@ import { PrismaModule } from './prisma/prisma.module';
     BranchesModule,
     ProductsModule,
     CustomersModule,
+    SuppliersModule,
     StockModule,
     SalesModule,
     ReportsModule,

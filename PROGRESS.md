@@ -2565,3 +2565,79 @@ dependency, no secret, no API surface.
 
 **Next task:** T-032, the supplier API: create, list and update suppliers for the signed-in pharmacy, with the
 same hand-written validation, audit record and pagination as the other modules. No open decision needed.
+
+---
+
+## Cycle 32: 23 December 2026, 16:54-17:02 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-032, the supplier API
+
+**Why this task.** The tables from cycle 31 have no way in yet. This cycle adds the four endpoints the
+purchasing screens need first: list, read, create and correct a supplier.
+
+**Scope completed:** `GET /suppliers`, `GET /suppliers/:id`, `POST /suppliers` and `PATCH /suppliers/:id`,
+scoped to the pharmacy of the request through the same tenant guard every other module uses. Validation is
+hand-written, as it is in the other modules: the name is required and capped at the column width, the phone
+and the email are optional and checked only for obvious rubbish, an empty string clears an optional field,
+and an update with nothing in it is a `400`. A second supplier with the same name in the same pharmacy is a
+`409`; the same name in another pharmacy is allowed, because the unique constraint is per tenant.
+
+A supplier is retired by `isActive`, never by deletion: purchase orders point at it, and a deleted supplier
+would leave their history unreadable. Two audit entries are written, `supplier.created` and `supplier.updated`,
+recording the name and which fields changed but never the contact details.
+
+**Files changed:**
+
+| File                                        | Purpose                                     |
+| ------------------------------------------- | ------------------------------------------- |
+| `src/suppliers/suppliers.dto.ts`            | Hand-written parsing for create and update  |
+| `src/suppliers/suppliers.service.ts`        | List, read, create, update, audit, conflict |
+| `src/suppliers/suppliers.controller.ts`     | The four endpoints                          |
+| `src/suppliers/suppliers.module.ts`         | Module wiring                               |
+| `src/app.module.ts`                         | Registers `SuppliersModule`                 |
+| `test/unit/suppliers.dto.spec.ts`           | Twelve validation tests                     |
+| `test/unit/suppliers.service.spec.ts`       | Seven service tests                         |
+| `test/integration/suppliers-module.spec.ts` | Ten tests over HTTP against PostgreSQL      |
+| `PROGRESS.md`                               | This entry                                  |
+
+**Acceptance criteria status:**
+
+| Criterion                                         | Status | Evidence                                      |
+| ------------------------------------------------- | ------ | --------------------------------------------- |
+| Create, list, read and correct a supplier         | Met    | All four return the expected body             |
+| A duplicate name in the same pharmacy is refused  | Met    | `409` with a message naming the supplier      |
+| The same name in another pharmacy is allowed      | Met    | `201` under the second tenant                 |
+| Another pharmacy cannot read or list the supplier | Met    | `404` on read, empty list                     |
+| Contact details stay out of the audit log         | Met    | Entries hold the name and changed fields only |
+| A supplier is switched off, not deleted           | Met    | `isActive: false` returned, row still present |
+| Empty update and malformed id are refused         | Met    | `400` with the expected message               |
+| Checks green                                      | Met    | See below                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 25 suites, 227 tests passed |
+| `npm run test:integration` | 20 suites, 175 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files added, one registered in the root module, three test files
+added, this entry. No migration, no dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **No filtering or paging on the list.** It returns every supplier of the pharmacy by name, which is fine
+   for a counter's supplier list and will not stay fine for a large one. Pagination is still not a decided
+   convention, so this cycle did not invent one.
+2. **Nothing here writes a purchase order yet**, so the switch-off rule is enforced by convention in this
+   module and by the missing DELETE grant in the database, not by a reference check.
+3. **The batch question from cycle 29 is still open with the owner.** Unchanged by this cycle.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-033, the purchase order API: create a draft order with its lines, read it back with the
+lines, and list orders for a branch. No open decision needed.
