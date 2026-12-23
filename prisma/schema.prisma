@@ -69,8 +69,89 @@ model BusinessTenant {
   auditLogs   AuditLog[]
   products    Product[]
   customers   Customer[]
+  suppliers   Supplier[]
 
   @@map("business_tenant")
+}
+
+/// A supplier of one business. Tenant-scoped: two pharmacies may buy from the same company and neither
+/// sees the other's terms or history.
+model Supplier {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  phone     String?
+  email     String?
+  note      String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant         BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrders PurchaseOrder[]
+
+  @@unique([tenantId, name])
+  // Composite key target, so a purchase order can reference a supplier together with its tenant.
+  @@unique([id, tenantId])
+  @@index([tenantId, name])
+  @@map("supplier")
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+/// What a pharmacy ordered from a supplier, with the branch the goods are delivered to.
+///
+/// The order records what was agreed, not what arrived: stock arrives through `StockBatch` and
+/// `StockMovement` when it is received, so an order that is never delivered leaves the shelf untouched.
+/// The application role cannot delete an order or a line; a mistake is cancelled, which is section 9's
+/// correction model.
+model PurchaseOrder {
+  id         String              @id @default(uuid(7)) @db.Uuid
+  tenantId   String              @map("tenant_id") @db.Uuid
+  branchId   String              @map("branch_id") @db.Uuid
+  supplierId String              @map("supplier_id") @db.Uuid
+  status     PurchaseOrderStatus @default(DRAFT)
+  orderedAt  DateTime?           @map("ordered_at") @db.Timestamptz(3)
+  expectedAt DateTime?           @map("expected_at") @db.Date
+  note       String?
+  createdBy  String?             @map("created_by") @db.Uuid
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch   Branch              @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier Supplier            @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines    PurchaseOrderLine[]
+
+  @@unique([id, tenantId])
+  @@index([tenantId, createdAt])
+  @@index([branchId, status])
+  @@map("purchase_order")
+}
+
+/// One ordered product: how much, and at what cost per unit.
+///
+/// The unit cost is stored at four decimal places, the same precision as a selling price, because it is
+/// the basis of every profit figure the reports will produce.
+model PurchaseOrderLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  purchaseOrderId String  @map("purchase_order_id") @db.Uuid
+  productId       String  @map("product_id") @db.Uuid
+  quantity        Decimal @db.Decimal(14, 3)
+  unitCost        Decimal @map("unit_cost") @db.Decimal(14, 4)
+  lineTotal       Decimal @map("line_total") @db.Decimal(14, 2)
+
+  order   PurchaseOrder @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product       @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, purchaseOrderId])
+  @@map("purchase_order_line")
 }
 
 /// A customer of one business. Tenant-scoped and never shared between businesses, which is the
@@ -117,6 +198,7 @@ model Branch {
   stockBatches       StockBatch[]
   stockMovements     StockMovement[]
   sales              Sale[]
+  purchaseOrders     PurchaseOrder[]
 
   @@unique([tenantId, code])
   // Composite key target: lets child rows reference a branch together with its tenant,
@@ -288,12 +370,13 @@ model Product {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  medicine       Medicine?       @relation(fields: [medicineId], references: [id], onDelete: Restrict)
-  stockItems     StockItem[]
-  stockBatches   StockBatch[]
-  stockMovements StockMovement[]
-  saleLines      SaleLine[]
+  tenant             BusinessTenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  medicine           Medicine?           @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  stockItems         StockItem[]
+  stockBatches       StockBatch[]
+  stockMovements     StockMovement[]
+  saleLines          SaleLine[]
+  purchaseOrderLines PurchaseOrderLine[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, barcode])

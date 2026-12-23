@@ -83,13 +83,13 @@ Stock is physical, so it lives at a branch.
 
 ## 6. Purchasing and suppliers (tenant-scoped)
 
-| Entity                                    | Scope                                  | Notes                                                                           |
-| ----------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------- |
-| `Supplier`                                | Tenant                                 |                                                                                 |
-| `PurchaseOrder` / `PurchaseOrderLine`     | Tenant, with `branch_id` for delivery  | Ordered quantities and prices.                                                  |
-| `PurchaseInvoice` / `PurchaseInvoiceLine` | Tenant, with `branch_id` for receiving | The supplier's invoice; stock arrives through `StockBatch` and `StockMovement`. |
-| `SupplierPayment`                         | Tenant                                 | Payments against supplier invoices (payables).                                  |
-| `SupplierPriceQuote`                      | Tenant                                 | Price comparison across suppliers (section 8).                                  |
+| Entity                                    | Scope                                  | Notes                                                                                                                                                                                                                                                                     |
+| ----------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Supplier`                                | Tenant                                 | Implemented as `supplier`: name, phone, email, note, active flag; unique on `(tenant_id, name)`, so two pharmacies may buy from the same company and neither sees the other's terms.                                                                                      |
+| `PurchaseOrder` / `PurchaseOrderLine`     | Tenant, with `branch_id` for delivery  | Implemented as `purchase_order` and `purchase_order_line`: status enum, ordered and expected dates, quantity `numeric(14,3)`, unit cost `numeric(14,4)`, line total `numeric(14,2)`. The application role cannot delete an order or a line; a draft is cancelled instead. |
+| `PurchaseInvoice` / `PurchaseInvoiceLine` | Tenant, with `branch_id` for receiving | The supplier's invoice; stock arrives through `StockBatch` and `StockMovement`.                                                                                                                                                                                           |
+| `SupplierPayment`                         | Tenant                                 | Payments against supplier invoices (payables).                                                                                                                                                                                                                            |
+| `SupplierPriceQuote`                      | Tenant                                 | Price comparison across suppliers (section 8).                                                                                                                                                                                                                            |
 
 ## 7. Finance, employees, customers, prescriptions, orders, notifications
 

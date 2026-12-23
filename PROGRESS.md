@@ -2486,3 +2486,82 @@ no dependency, no secret.
 **Next task:** T-031, the purchase side begins: a supplier record and a purchase order, the first tables of
 the purchasing module the specification names after inventory. Schema only, as with the other modules, so the
 endpoint comes in the following cycle. No open decision needed.
+
+---
+
+## Cycle 31: 23 December 2026, 11:54-14:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-031, the purchase side begins: suppliers and purchase orders
+
+**Why this task.** Section 8 names purchasing after inventory, and the two reports already shipped carry a
+plain risk line: without a record of what stock cost, there is no cost and no profit. This cycle lays the
+first two tables of that module. Schema only, the same way inventory and sales began, so the endpoint comes
+in the following cycle.
+
+**Scope completed:** `Supplier`, the `PurchaseOrderStatus` enum, `PurchaseOrder` and `PurchaseOrderLine`, in
+`prisma/schema.prisma` and one migration. A supplier is tenant-scoped and unique by name inside its tenant,
+so two pharmacies may buy from the same company and neither sees the other's terms. A purchase order is
+tenant-scoped with a delivery branch, and reaches the tenant through its branch and supplier rather than
+through a column of its own: both foreign keys are composite on `(id, tenant_id)`, which is the pattern sales
+use and the reason a row cannot point at another pharmacy's branch or supplier. Quantities are
+`numeric(14,3)`, unit costs `numeric(14,4)`, line totals `numeric(14,2)`, all matching section 10.
+
+The migration turns on row-level security for all three tables and revokes DELETE from the application role
+on the order and its lines: a draft is cancelled and a sent order is corrected by a reversing record, which
+is section 9's correction model.
+
+**Files changed:**
+
+| File                                                        | Purpose                                              |
+| ----------------------------------------------------------- | ---------------------------------------------------- |
+| `prisma/schema.prisma`                                      | Four models, one enum, two back-relations            |
+| `prisma/migrations/20261223115642_purchasing/migration.sql` | Tables, indexes, composite foreign keys, RLS, revoke |
+| `test/integration/purchasing.spec.ts`                       | Nine tests against PostgreSQL                        |
+| `docs/data-model.md`                                        | The two implemented rows in section 6                |
+| `PROGRESS.md`                                               | This entry                                           |
+
+**Acceptance criteria status:**
+
+| Criterion                                           | Status | Evidence                                                    |
+| --------------------------------------------------- | ------ | ----------------------------------------------------------- |
+| Supplier, order and line exist in the database      | Met    | Migration applied; tables present                           |
+| Money and quantity stored exactly                   | Met    | `12.500`, `18.2750`, `228.44` read back unchanged           |
+| A supplier name repeats across tenants, not within  | Met    | Two tenants hold the same name; the per-tenant unique holds |
+| An order cannot point at another tenant's branch    | Met    | Composite foreign key rejects it                            |
+| A line cannot point at another tenant's product     | Met    | Composite foreign key rejects it                            |
+| One tenant sees none of another's purchasing rows   | Met    | Empty supplier, order and line lists under the other tenant |
+| A row written for another tenant is refused         | Met    | Row-level security refuses the insert                       |
+| The application role cannot delete an order or line | Met    | Permission denied on both; cancelling a draft succeeds      |
+| No stray tenant column on the order                 | Met    | `purchase_order` carries no `business_tenant_id`            |
+| Checks green                                        | Met    | See below                                                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 23 suites, 208 tests passed |
+| `npm run test:integration` | 19 suites, 165 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files changed, one test file added, two docs. One migration. No
+dependency, no secret, no API surface.
+
+**Blockers / risks:**
+
+1. **An order records what was ordered, not what arrived.** Receiving is `PurchaseInvoice`, `StockBatch` and
+   `StockMovement`, and it is not built. Until it is, no cost reaches stock and the reports still cannot show
+   profit.
+2. **The status enum is stored, not enforced.** Nothing yet prevents a line being added to a received order,
+   because the module that changes status does not exist. The endpoint cycle must decide the allowed
+   transitions in code and test them.
+3. **The batch question from cycle 29 is still open with the owner.** It blocks how receiving writes stock
+   batches, so it will need an answer before the receiving task, not before this one.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-032, the supplier API: create, list and update suppliers for the signed-in pharmacy, with the
+same hand-written validation, audit record and pagination as the other modules. No open decision needed.
