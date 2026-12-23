@@ -2417,3 +2417,72 @@ No migration, no dependency, no secret.
 **Next task:** T-030, a tenant-level daily report across branches, one row per Cairo day with the count and
 the net for the whole pharmacy, which is the dashboard's top figure and the same shape as the branch
 report. No open decision needed.
+
+## Cycle 30: 23 December 2026, 10:52-11:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-030, the pharmacy's daily takings
+
+**Why this task.** The branch report answers "which branch", and the dashboard's top figure is the whole
+pharmacy by day. This is the same reading without the branch grouping, and it completes the two numbers the
+Reports section names first.
+
+**Scope completed:** `GET /reports/days`. One row per Cairo day across every branch: the number of sales,
+the gross, the discounts and the net, newest day first. The grouping happens in the database with the
+timezone conversion, so a sale at 00:30 Cairo time lands on its own day, and the sums stay in numeric. The
+window follows the same rule as everything else, with the same thirty-day default, and voided sales are
+excluded. Days with no sales are left out rather than filled with zeros, the same rule as the branch
+reading.
+
+The two reports agree by construction, and a test proves it: the sum of the daily nets equals the sum of
+the branch nets over the same window, and the counts add up to the number of completed sales.
+
+**Files changed:**
+
+| File                                      | Purpose                                  |
+| ----------------------------------------- | ---------------------------------------- |
+| `src/reports/reports.service.ts`          | `dailySales`: the grouped read           |
+| `src/reports/reports.controller.ts`       | `GET /reports/days`                      |
+| `test/unit/reports.service.spec.ts`       | Four service tests                       |
+| `test/integration/reports-module.spec.ts` | Three tests over HTTP against PostgreSQL |
+| `PROGRESS.md`                             | This entry                               |
+
+**Acceptance criteria status:**
+
+| Criterion                            | Status | Evidence                                                  |
+| ------------------------------------ | ------ | --------------------------------------------------------- |
+| One row per Cairo day, newest first  | Met    | Rows for the days this suite sold on                      |
+| Counts add up to the completed sales | Met    | Total count equals the sale count                         |
+| Agrees with the branch report        | Met    | Daily net equals the sum of branch nets                   |
+| A sale just after Cairo midnight     | Met    | The 22:30 UTC sale is on the 22nd and the 21st is empty   |
+| The window rule is shared            | Met    | Plain dates, thirty-day default, backwards window refused |
+| Another pharmacy sees nothing        | Met    | Empty list                                                |
+| Checks green                         | Met    | See below                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 23 suites, 208 tests passed |
+| `npm run test:integration` | 18 suites, 156 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test files extended, this entry. No migration,
+no dependency, no secret.
+
+**Blockers / risks:**
+
+1. **Money taken, not money received.** There is still no payment record, so cash, card and credit are one
+   figure in both reports.
+2. **No cost, so no profit.** Estimated profit waits on the purchasing module recording what stock cost.
+3. **The batch question from cycle 29 is still open with the owner**, and it changes what the expiry report
+   means rather than what these two reports show.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-031, the purchase side begins: a supplier record and a purchase order, the first tables of
+the purchasing module the specification names after inventory. Schema only, as with the other modules, so the
+endpoint comes in the following cycle. No open decision needed.

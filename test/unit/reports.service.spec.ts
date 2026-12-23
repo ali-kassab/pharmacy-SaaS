@@ -101,4 +101,55 @@ describe('ReportsService', () => {
     expect(await service.branchPerformance(TENANT, {})).toEqual([]);
     expect(tx.branch.findMany).not.toHaveBeenCalled();
   });
+
+  describe('dailySales', () => {
+    function dailyTx(queryRaw: jest.Mock) {
+      return baseTx({ $queryRaw: queryRaw });
+    }
+
+    it('returns one row per day with the money as strings', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        { day: '2026-12-23', count: 5, gross: '150.00', discounts: '5.00', net: '145.00' },
+        { day: '2026-12-22', count: 2, gross: '40.00', discounts: '0.00', net: '40.00' },
+      ]);
+      const service = serviceWith(dailyTx(queryRaw));
+
+      const rows = await service.dailySales(TENANT, { from: '2026-12-22', to: '2026-12-23' });
+
+      expect(rows).toEqual([
+        { day: '2026-12-23', count: 5, gross: '150.00', discounts: '5.00', net: '145.00' },
+        { day: '2026-12-22', count: 2, gross: '40.00', discounts: '0.00', net: '40.00' },
+      ]);
+    });
+
+    it('covers the last thirty Cairo days when no window is given', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(dailyTx(queryRaw));
+
+      await service.dailySales(TENANT, {});
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      const from = values[2] as Date;
+      const until = values[3] as Date;
+      expect((until.getTime() - from.getTime()) / 86400000).toBe(30);
+      expect(from.getUTCHours()).toBe(22);
+    });
+
+    it('uses the window the caller gave', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(dailyTx(queryRaw));
+
+      await service.dailySales(TENANT, { from: '2026-12-22', to: '2026-12-22' });
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect((values[2] as Date).toISOString()).toBe('2026-12-21T22:00:00.000Z');
+      expect((values[3] as Date).toISOString()).toBe('2026-12-22T22:00:00.000Z');
+    });
+
+    it('returns nothing when there were no sales', async () => {
+      const service = serviceWith(dailyTx(jest.fn().mockResolvedValue([])));
+
+      expect(await service.dailySales(TENANT, {})).toEqual([]);
+    });
+  });
 });

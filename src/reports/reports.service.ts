@@ -4,6 +4,14 @@ import { DISPLAY_TIME_ZONE, parseDateWindow } from '../common/date-window';
 import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 
+export interface DailyReportView {
+  day: string;
+  count: number;
+  gross: string;
+  discounts: string;
+  net: string;
+}
+
 export interface BranchPerformanceView {
   branchId: string;
   branchName: string;
@@ -29,6 +37,47 @@ export interface BranchPerformanceView {
 @Injectable()
 export class ReportsService {
   constructor(private readonly tenantPrisma: TenantPrismaService) {}
+
+  /**
+   * The whole pharmacy's takings, one row per Cairo day, newest day first.
+   *
+   * The grouping happens in the database with `AT TIME ZONE`, so a sale at 00:30 Cairo time lands on its
+   * own day rather than the UTC day before, and the sums stay in numeric. Days with no sales are left out
+   * rather than filled with zeros, the same rule as the branch reading.
+   */
+  async dailySales(tenantId: string, query: unknown): Promise<DailyReportView[]> {
+    const parsed = parseDateWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = parsed.from ?? startOfDay(addDays(today, -29), DISPLAY_TIME_ZONE);
+    const until = parsed.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<
+        { day: string; count: number; gross: string; discounts: string; net: string }[]
+      >`
+        SELECT to_char((created_at AT TIME ZONE ${DISPLAY_TIME_ZONE})::date, 'YYYY-MM-DD') AS day,
+               count(*)::int AS count,
+               coalesce(sum(subtotal), 0)::text AS gross,
+               coalesce(sum(discount_total), 0)::text AS discounts,
+               coalesce(sum(total), 0)::text AS net
+        FROM sale
+        WHERE tenant_id = ${tenantId}::uuid
+          AND status = 'COMPLETED'
+          AND created_at >= ${from}
+          AND created_at < ${until}
+        GROUP BY 1
+        ORDER BY 1 DESC
+      `;
+
+      return rows.map((row) => ({
+        day: row.day,
+        count: Number(row.count),
+        gross: new Prisma.Decimal(row.gross).toFixed(2),
+        discounts: new Prisma.Decimal(row.discounts).toFixed(2),
+        net: new Prisma.Decimal(row.net).toFixed(2),
+      }));
+    });
+  }
 
   async branchPerformance(tenantId: string, query: unknown): Promise<BranchPerformanceView[]> {
     const parsed = parseDateWindow(query);

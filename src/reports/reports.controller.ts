@@ -1,7 +1,7 @@
 import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { BranchPerformanceView, ReportsService } from './reports.service';
+import { BranchPerformanceView, DailyReportView, ReportsService } from './reports.service';
 
 /** Readings over the pharmacy's own records. */
 @Controller('reports')
@@ -15,6 +15,14 @@ export class ReportsController {
       throw new Error('Tenant context missing after the guard');
     }
     return context;
+  }
+
+  @Get('days')
+  async dailySales(
+    @Req() request: RequestWithTenantContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: DailyReportView[] }> {
+    return { data: await this.reports.dailySales(this.context(request).tenantId, query) };
   }
 
   @Get('branches')

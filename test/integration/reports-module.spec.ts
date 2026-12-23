@@ -181,4 +181,72 @@ describe('reports module (integration)', () => {
     expect(backwards.status).toBe(400);
     expect(backwards.body.message).toContain('from must not be later than to');
   });
+
+  it('reports one row per Cairo day across both branches', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/reports/days')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data as { day: string; count: number; net: string }[];
+
+    // Three sales were written by the earlier tests: two at Main and one at Second, all today in Cairo.
+    const totalCount = rows.reduce((sum, row) => sum + row.count, 0);
+    const sales = await owner.sale.count({
+      where: { tenantId: tenantA, status: 'COMPLETED' },
+    });
+    expect(totalCount).toBe(sales);
+
+    const branch = await request(app.getHttpServer())
+      .get('/reports/branches')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    const branchNet = (branch.body.data as { net: string }[]).reduce(
+      (sum, row) => sum + Number(row.net),
+      0,
+    );
+    const dayNet = rows.reduce((sum, row) => sum + Number(row.net), 0);
+    expect(dayNet).toBeCloseTo(branchNet, 2);
+  });
+
+  it('puts a sale just after Cairo midnight on its own day', async () => {
+    const sale = await owner.sale.findFirstOrThrow({
+      where: { tenantId: tenantA, branchId: branchMain },
+      orderBy: { createdAt: 'asc' },
+    });
+    await owner.sale.update({
+      where: { id: sale.id },
+      data: { createdAt: new Date('2026-12-21T22:30:00.000Z') },
+    });
+
+    const response = await request(app.getHttpServer())
+      .get('/reports/days?from=2026-12-22&to=2026-12-22')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+
+    expect(response.status).toBe(200);
+    expect((response.body.data as { day: string }[]).map((row) => row.day)).toContain('2026-12-22');
+
+    const twentyFirst = await request(app.getHttpServer())
+      .get('/reports/days?from=2026-12-21&to=2026-12-21')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(twentyFirst.body.data).toEqual([]);
+  });
+
+  it('reports nothing for another pharmacy and for an empty window', async () => {
+    const foreign = await request(app.getHttpServer())
+      .get('/reports/days')
+      .set('x-dev-user-id', memberOfB)
+      .set('x-tenant-id', tenantB);
+    expect(foreign.status).toBe(200);
+    expect(foreign.body.data).toEqual([]);
+
+    const old = await request(app.getHttpServer())
+      .get('/reports/days?from=2020-01-01&to=2020-01-01')
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(old.body.data).toEqual([]);
+  });
 });
