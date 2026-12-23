@@ -39,6 +39,22 @@ export interface PurchaseOrderView {
   lines: PurchaseOrderLineView[];
 }
 
+export interface OpenOrdersBySupplierView {
+  supplierId: string;
+  supplierName: string;
+  orderCount: number;
+  total: string;
+  oldestOrderedAt: Date | null;
+  earliestExpectedAt: Date | null;
+}
+
+export interface OpenOrdersView {
+  branchId: string;
+  orderCount: number;
+  total: string;
+  suppliers: OpenOrdersBySupplierView[];
+}
+
 /** Money is rounded to the cent with half-up, the convention a pharmacy's books use. */
 const MONEY = Prisma.Decimal.ROUND_HALF_UP;
 
@@ -104,6 +120,87 @@ export class PurchaseOrdersService {
         ).toFixed(2),
         createdAt: row.createdAt,
       }));
+    });
+  }
+
+  /**
+   * What this branch still has on the way: every order that has been sent and not yet fully received,
+   * grouped by supplier, with the money it commits.
+   *
+   * A draft is not counted, because nothing has been promised yet, and a cancelled order is not
+   * counted, because it is finished. The total is the sum of the stored line totals, so it is the same
+   * arithmetic the order itself shows.
+   *
+   * The grouping happens here rather than in the database because the sum lives on the lines and the
+   * supplier on the order, and a pharmacy's open orders are counted in dozens, not thousands.
+   */
+  async open(tenantId: string, branchId: string): Promise<OpenOrdersView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const orders = await tx.purchaseOrder.findMany({
+        where: { tenantId, branchId, status: { in: ['ORDERED', 'PARTIALLY_RECEIVED'] } },
+        orderBy: { orderedAt: 'asc' },
+        select: {
+          id: true,
+          supplierId: true,
+          orderedAt: true,
+          expectedAt: true,
+          supplier: { select: { name: true } },
+          lines: { select: { lineTotal: true } },
+        },
+      });
+
+      const bySupplier = new Map<string, OpenOrdersBySupplierView>();
+      let total = new Prisma.Decimal(0);
+
+      for (const order of orders) {
+        const orderTotal = order.lines.reduce(
+          (sum, line) => sum.plus(line.lineTotal),
+          new Prisma.Decimal(0),
+        );
+        total = total.plus(orderTotal);
+
+        const existing = bySupplier.get(order.supplierId);
+        if (!existing) {
+          bySupplier.set(order.supplierId, {
+            supplierId: order.supplierId,
+            supplierName: order.supplier.name,
+            orderCount: 1,
+            total: toMoney(orderTotal).toFixed(2),
+            oldestOrderedAt: order.orderedAt,
+            earliestExpectedAt: order.expectedAt,
+          });
+          continue;
+        }
+
+        existing.orderCount += 1;
+        existing.total = toMoney(new Prisma.Decimal(existing.total).plus(orderTotal)).toFixed(2);
+        if (
+          order.orderedAt !== null &&
+          (existing.oldestOrderedAt === null || order.orderedAt < existing.oldestOrderedAt)
+        ) {
+          existing.oldestOrderedAt = order.orderedAt;
+        }
+        if (
+          order.expectedAt !== null &&
+          (existing.earliestExpectedAt === null || order.expectedAt < existing.earliestExpectedAt)
+        ) {
+          existing.earliestExpectedAt = order.expectedAt;
+        }
+      }
+
+      const suppliers = [...bySupplier.values()].sort((left, right) => {
+        const difference = new Prisma.Decimal(right.total).comparedTo(left.total);
+        return difference !== 0 ? difference : left.supplierName.localeCompare(right.supplierName);
+      });
+
+      return {
+        branchId,
+        orderCount: orders.length,
+        total: toMoney(total).toFixed(2),
+        suppliers,
+      };
     });
   }
 

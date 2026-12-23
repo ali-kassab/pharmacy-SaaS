@@ -13,6 +13,7 @@ import {
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
+  OpenOrdersView,
   PurchaseOrderSummaryView,
   PurchaseOrderView,
   PurchaseOrdersService,
@@ -48,6 +49,16 @@ export class PurchaseOrdersController {
     return {
       data: await this.purchaseOrders.list(this.context(request).tenantId, branchId, query),
     };
+  }
+
+  /** What the branch still has on the way, grouped by supplier. Declared before :id so it is not read as one. */
+  @Get('open')
+  async open(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+  ): Promise<{ data: OpenOrdersView }> {
+    this.assertBranchId(branchId);
+    return { data: await this.purchaseOrders.open(this.context(request).tenantId, branchId) };
   }
 
   @Get(':id')

@@ -2806,3 +2806,77 @@ No migration, no dependency, no new column.
 **Next task:** T-035, reading what is on order: a per-supplier and per-branch view of orders still open,
 which is the delivery picture the purchasing screens show before receiving exists. It touches no stock and
 needs no open decision.
+
+---
+
+## Cycle 35: 23 December 2026, 22:54-23:02 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-035, what the branch still has on order
+
+**Why this task.** Before anything can arrive, the buyer needs the one picture the purchasing screen opens
+with: what has been promised by each supplier, and what it comes to. This cycle adds that reading without
+touching stock.
+
+**Scope completed:** `GET /branches/:branchId/purchase-orders/open`. One row per supplier for every order
+that has been sent and not yet fully received, with the number of orders, the money they commit, the oldest
+sent date and the earliest expected delivery. Suppliers are ordered by what they are owed, largest first,
+and the branch total is at the top.
+
+A draft is not counted, because nothing has been promised to a supplier yet, and a cancelled order is not
+counted, because it is finished. The total is the sum of the stored line totals, the same arithmetic the
+order itself shows. The route is declared before `:id` so `open` is not read as an order id.
+
+The grouping happens in the service rather than in the database, because the money lives on the lines and
+the supplier on the order, and a pharmacy's open orders are counted in dozens.
+
+**Files changed:**
+
+| File                                                | Purpose                                |
+| --------------------------------------------------- | -------------------------------------- |
+| `src/purchase-orders/purchase-orders.service.ts`    | `open`, with the per-supplier grouping |
+| `src/purchase-orders/purchase-orders.controller.ts` | The endpoint, declared before `:id`    |
+| `test/unit/purchase-orders.service.spec.ts`         | Three new tests, seventeen in total    |
+| `test/integration/purchase-orders-module.spec.ts`   | Three new tests, nineteen in total     |
+| `PROGRESS.md`                                       | This entry                             |
+
+**Acceptance criteria status:**
+
+| Criterion                                      | Status | Evidence                                                                     |
+| ---------------------------------------------- | ------ | ---------------------------------------------------------------------------- |
+| Sent orders are grouped by supplier            | Met    | Two suppliers, two orders and one order, each with its own total             |
+| The money is the sum of the stored line totals | Met    | `182.75` plus `104.20` gives `286.95`, branch total `386.95`                 |
+| Drafts and cancelled orders are left out       | Met    | The cancelled draft is not counted and the branch of one draft shows nothing |
+| Suppliers are ordered by what they are owed    | Met    | The larger supplier comes first                                              |
+| Another pharmacy cannot read the picture       | Met    | `404`                                                                        |
+| Checks green                                   | Met    | See below                                                                    |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 257 tests passed |
+| `npm run test:integration` | 21 suites, 194 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test files extended, this entry. No migration, no
+dependency, no new column.
+
+**Blockers / risks:**
+
+1. **Nothing is received, so nothing leaves this picture.** An order stays on it until receiving exists, which
+   means the list will only grow. That is honest today and wrong the moment a delivery actually arrives.
+2. **The picture is per branch, not per pharmacy.** A buyer at head office reading every branch at once is a
+   later reading.
+3. **No date window or supplier filter on it.** The list is every open order of the branch, which is bounded
+   in practice but not in the query.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-036, receiving is the natural successor and it is blocked on the batch answer, so the next
+task is the one that does not need it: adjusting and removing a line on a draft order, which is what makes a
+mistaken draft fixable without cancelling and re-raising it. No open decision needed.

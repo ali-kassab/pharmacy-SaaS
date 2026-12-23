@@ -311,6 +311,103 @@ describe('PurchaseOrdersService', () => {
     await expect(service.cancel(TENANT, USER, BRANCH, ORDER)).rejects.toThrow(NotFoundException);
   });
 
+  it('groups what is on order by supplier, ignoring drafts and cancellations', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        updateMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: ORDER,
+            supplierId: SUPPLIER,
+            orderedAt: new Date('2026-12-20T09:00:00Z'),
+            expectedAt: new Date('2026-12-27T00:00:00Z'),
+            supplier: { name: 'Nile Medical' },
+            lines: [
+              { lineTotal: new Prisma.Decimal('228.44') },
+              { lineTotal: new Prisma.Decimal('156.30') },
+            ],
+          },
+          {
+            id: '88888888-8888-7888-8888-888888888888',
+            supplierId: SUPPLIER,
+            orderedAt: new Date('2026-12-23T09:00:00Z'),
+            expectedAt: new Date('2026-12-25T00:00:00Z'),
+            supplier: { name: 'Nile Medical' },
+            lines: [{ lineTotal: new Prisma.Decimal('10.00') }],
+          },
+        ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const open = await service.open(TENANT, BRANCH);
+
+    expect(open.orderCount).toBe(2);
+    expect(open.total).toBe('394.74');
+    expect(open.suppliers).toHaveLength(1);
+    expect(open.suppliers[0]).toMatchObject({
+      supplierId: SUPPLIER,
+      supplierName: 'Nile Medical',
+      orderCount: 2,
+      total: '394.74',
+    });
+    expect(open.suppliers[0].oldestOrderedAt?.toISOString()).toBe('2026-12-20T09:00:00.000Z');
+    expect(open.suppliers[0].earliestExpectedAt?.toISOString()).toBe('2026-12-25T00:00:00.000Z');
+    expect(tx.purchaseOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId: TENANT,
+          branchId: BRANCH,
+          status: { in: ['ORDERED', 'PARTIALLY_RECEIVED'] },
+        },
+      }),
+    );
+  });
+
+  it('sorts suppliers by what they are owed, largest first', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        updateMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: ORDER,
+            supplierId: SUPPLIER,
+            orderedAt: new Date('2026-12-20T09:00:00Z'),
+            expectedAt: null,
+            supplier: { name: 'Nile Medical' },
+            lines: [{ lineTotal: new Prisma.Decimal('10.00') }],
+          },
+          {
+            id: '88888888-8888-7888-8888-888888888888',
+            supplierId: '99999999-9999-7999-8999-999999999999',
+            orderedAt: new Date('2026-12-21T09:00:00Z'),
+            expectedAt: null,
+            supplier: { name: 'Ibn Sina' },
+            lines: [{ lineTotal: new Prisma.Decimal('90.00') }],
+          },
+        ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const open = await service.open(TENANT, BRANCH);
+
+    expect(open.suppliers.map((row) => row.supplierName)).toEqual(['Ibn Sina', 'Nile Medical']);
+    expect(open.total).toBe('100.00');
+  });
+
+  it('reports an empty picture when nothing is on order', async () => {
+    const { service } = serviceWith(baseTx());
+
+    const open = await service.open(TENANT, BRANCH);
+
+    expect(open).toEqual({ branchId: BRANCH, orderCount: 0, total: '0.00', suppliers: [] });
+  });
+
   it('reads an order that is not there as not found', async () => {
     const { service } = serviceWith(baseTx());
 

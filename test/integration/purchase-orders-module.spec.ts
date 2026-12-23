@@ -340,6 +340,88 @@ describe('purchase orders module (integration)', () => {
     expect(sent?.entityId).toBe(orderId);
   });
 
+  it('shows what the branch still has on order, grouped by supplier', async () => {
+    // A fresh branch, so this test reads its own picture rather than the orders the tests above made.
+    const branch = await owner.branch.create({
+      data: { tenantId: tenantA, name: 'Second', code: `SEC-${suffix}` },
+    });
+    const secondSupplier = await owner.supplier.create({
+      data: { tenantId: tenantA, name: `Ibn Sina ${suffix}` },
+    });
+
+    const raised = await Promise.all([
+      call('post', `/branches/${branch.id}/purchase-orders`, {
+        supplierId: supplierA,
+        lines: [{ productId: productOne, quantity: '10.000', unitCost: '18.2750' }],
+      }),
+      call('post', `/branches/${branch.id}/purchase-orders`, {
+        supplierId: supplierA,
+        lines: [{ productId: productTwo, quantity: '2.000', unitCost: '52.1000' }],
+      }),
+      call('post', `/branches/${branch.id}/purchase-orders`, {
+        supplierId: secondSupplier.id,
+        lines: [{ productId: productOne, quantity: '5.000', unitCost: '20.0000' }],
+      }),
+      call('post', `/branches/${branch.id}/purchase-orders`, {
+        supplierId: secondSupplier.id,
+        lines: [{ productId: productOne, quantity: '1.000', unitCost: '20.0000' }],
+      }),
+    ]);
+
+    const [first, second, third, draftOnly] = raised.map((response) => response.body.data.id);
+
+    await call('post', `/branches/${branch.id}/purchase-orders/${first}/send`);
+    await call('post', `/branches/${branch.id}/purchase-orders/${second}/send`);
+    await call('post', `/branches/${branch.id}/purchase-orders/${third}/send`);
+    await call('post', `/branches/${branch.id}/purchase-orders/${draftOnly}/cancel`);
+
+    const response = await call('get', `/branches/${branch.id}/purchase-orders/open`);
+
+    expect(response.status).toBe(200);
+    const open = response.body.data;
+    expect(open.branchId).toBe(branch.id);
+    expect(open.orderCount).toBe(3);
+    expect(open.total).toBe('386.95');
+    expect(open.suppliers).toHaveLength(2);
+    expect(open.suppliers[0]).toMatchObject({
+      supplierId: supplierA,
+      supplierName: `Nile ${suffix}`,
+      orderCount: 2,
+      total: '286.95',
+    });
+    expect(open.suppliers[1]).toMatchObject({
+      supplierId: secondSupplier.id,
+      orderCount: 1,
+      total: '100.00',
+    });
+  });
+
+  it('shows nothing on order once the branch has only drafts and cancelled orders', async () => {
+    const branch = await owner.branch.create({
+      data: { tenantId: tenantA, name: 'Empty', code: `EMP-${suffix}` },
+    });
+    await call('post', `/branches/${branch.id}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: productOne, quantity: '1.000', unitCost: '9.0000' }],
+    });
+
+    const response = await call('get', `/branches/${branch.id}/purchase-orders/open`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      branchId: branch.id,
+      orderCount: 0,
+      total: '0.00',
+      suppliers: [],
+    });
+  });
+
+  it('keeps another pharmacy out of the open order picture', async () => {
+    const response = await call('get', `B:/branches/${branchA}/purchase-orders/open`);
+
+    expect(response.status).toBe(404);
+  });
+
   it('refuses a malformed branch and order id', async () => {
     const badBranch = await call('get', '/branches/not-a-uuid/purchase-orders');
     expect(badBranch.status).toBe(400);
