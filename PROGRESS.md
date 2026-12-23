@@ -2641,3 +2641,86 @@ added, this entry. No migration, no dependency, no change to an existing endpoin
 
 **Next task:** T-033, the purchase order API: create a draft order with its lines, read it back with the
 lines, and list orders for a branch. No open decision needed.
+
+---
+
+## Cycle 33: 23 December 2026, 19:54-20:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-033, the purchase order API
+
+**Why this task.** The supplier record can now be created and corrected, and the order tables from cycle 31
+have no way in. This cycle adds the three endpoints a buyer needs: raise a draft order with its lines, read
+it back, and list a branch's orders.
+
+**Scope completed:** `POST /branches/:branchId/purchase-orders`, `GET /branches/:branchId/purchase-orders`
+and `GET /branches/:branchId/purchase-orders/:id`, nested under the branch the delivery is for, the same way
+sales are nested under their branch.
+
+A new order is always a draft, with no ordered date, because nothing has been sent to the supplier yet. The
+line total is computed from the quantity and the unit cost the client sent, rounded half-up to the cent, and
+the order total is the sum of the stored line totals, not of what was sent. The cost is the client's to send
+here, unlike a sale: a product stores what it sells for, not what it costs.
+
+The supplier must belong to the pharmacy and be switched on, and every product must belong to the pharmacy;
+anything else is a `404`, except a switched-off supplier which is a `409` naming it. Validation refuses an
+order with no lines, a zero or negative quantity, a cost with more than four decimals, a repeated product, a
+date the calendar does not have, and a page size outside 1 to 200. The audit log records
+`purchase_order.created` with the supplier name, the line count and the total.
+
+**Files changed:**
+
+| File                                                | Purpose                                         |
+| --------------------------------------------------- | ----------------------------------------------- |
+| `src/purchase-orders/purchase-orders.dto.ts`        | Hand-written parsing for the order and the list |
+| `src/purchase-orders/purchase-orders.service.ts`    | Create, read, list, money, audit                |
+| `src/purchase-orders/purchase-orders.controller.ts` | The three endpoints                             |
+| `src/purchase-orders/purchase-orders.module.ts`     | Module wiring                                   |
+| `src/app.module.ts`                                 | Registers `PurchaseOrdersModule`                |
+| `test/unit/purchase-orders.dto.spec.ts`             | Thirteen validation tests                       |
+| `test/unit/purchase-orders.service.spec.ts`         | Eight service tests                             |
+| `test/integration/purchase-orders-module.spec.ts`   | Ten tests over HTTP against PostgreSQL          |
+| `PROGRESS.md`                                       | This entry                                      |
+
+**Acceptance criteria status:**
+
+| Criterion                                      | Status | Evidence                                                             |
+| ---------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| A draft order is created with its lines        | Met    | `201`, status `DRAFT`, `orderedAt` null                              |
+| The money is exact and rounded half-up         | Met    | `12.500 x 18.2750` stored as `228.44`, `3.000 x 52.1000` as `156.30` |
+| The order total is the sum of the stored lines | Met    | `384.74` from the two lines                                          |
+| The order reads back with product names        | Met    | Read returns the supplier name and the line product names            |
+| A branch's orders list newest first            | Met    | The second order comes first, the first one still has two lines      |
+| Another pharmacy sees nothing                  | Met    | `404` on read, empty list under the other tenant                     |
+| A foreign supplier or branch is refused        | Met    | `404` on both                                                        |
+| Bad input is refused                           | Met    | No lines, a word as a cost, malformed ids all `400`                  |
+| Checks green                                   | Met    | See below                                                            |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 248 tests passed |
+| `npm run test:integration` | 21 suites, 185 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files added, one registered in the root module, three test files
+added, this entry. No migration, no dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **A draft cannot be sent, cancelled or edited yet.** The status is stored as `DRAFT` and nothing moves it,
+   so the allowed transitions are still unwritten and untested. That is the next task.
+2. **Nothing arrives.** Ordered quantity does not become stock; receiving waits on the batch question below.
+3. **The order total is computed on read, not stored.** That is correct while a draft's lines never change.
+   If lines become editable, the total must stay derived rather than become a column that can disagree.
+4. **The batch question from cycle 29 is still open with the owner**, and it blocks how receiving writes
+   stock batches.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-034, the order's status: send a draft to the supplier and cancel one, with the allowed
+transitions written in code and tested, and no deletion. No open decision needed.
