@@ -5,6 +5,7 @@ import { validateEnvironment } from './config/env.validation';
 import { AuditModule } from './audit/audit.module';
 import { BranchesModule } from './branches/branches.module';
 import { CustomersModule } from './customers/customers.module';
+import { PriceQuotesModule } from './price-quotes/price-quotes.module';
 import { ProductsModule } from './products/products.module';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module';
 import { ReportsModule } from './reports/reports.module';
@@ -35,6 +36,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CustomersModule,
     SuppliersModule,
     PurchaseOrdersModule,
+    PriceQuotesModule,
     StockModule,
     SalesModule,
     ReportsModule,

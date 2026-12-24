@@ -3105,3 +3105,84 @@ API surface, no change to an existing table.
 
 **Next task:** T-039, the supplier price API: record a quote, list the quotes for a product across suppliers
 with the cheapest first, and correct or remove one. No stock, no open decision.
+
+---
+
+## Cycle 39: 24 December 2026, 07:57-08:10 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-039, the supplier price API
+
+**Why this task.** T-038 built the price table and nothing could write to it. This cycle makes it usable: record
+what a supplier wants, compare the suppliers of one product, and correct a quote that was entered wrongly.
+
+**Scope completed:** `GET /price-quotes`, `POST /price-quotes`, `PATCH /price-quotes/:id` and
+`DELETE /price-quotes/:id`, scoped to the pharmacy of the request.
+
+The list is ordered by cost, cheapest first, which is the price comparison of section 8 when it is filtered by
+product; a `supplierId` filter narrows it to one supplier and a `limit` caps the page. Recording a quote checks
+that the supplier and the product both belong to the pharmacy, and refuses a second quote for the same supplier,
+product and day with a `409` that tells the caller to correct the existing one. A validity date before the quote
+is a `400`. Correction takes a cost, a validity date or a note; removal takes the whole row.
+
+Unlike a purchase order, removal is allowed: recording a quote commits nothing. The audit log still records all
+three moves, and the removal line carries the price, because nothing else will be left of it.
+
+**Files changed:**
+
+| File                                           | Purpose                                 |
+| ---------------------------------------------- | --------------------------------------- |
+| `src/price-quotes/price-quotes.dto.ts`         | Parsing for create, update and the list |
+| `src/price-quotes/price-quotes.service.ts`     | Create, list, update, remove, audit     |
+| `src/price-quotes/price-quotes.controller.ts`  | The four endpoints                      |
+| `src/price-quotes/price-quotes.module.ts`      | Module wiring                           |
+| `src/app.module.ts`                            | Registers `PriceQuotesModule`           |
+| `test/unit/price-quotes.dto.spec.ts`           | Nine validation tests                   |
+| `test/unit/price-quotes.service.spec.ts`       | Seven service tests                     |
+| `test/integration/price-quotes-module.spec.ts` | Nine tests over HTTP against PostgreSQL |
+| `PROGRESS.md`                                  | This entry                              |
+
+**Acceptance criteria status:**
+
+| Criterion                                                | Status | Evidence                                                        |
+| -------------------------------------------------------- | ------ | --------------------------------------------------------------- |
+| A quote is recorded with its cost and dates              | Met    | `18.2750`, `2026-12-24`, `2027-01-31` returned and stored       |
+| One product lists across suppliers, cheapest first       | Met    | `17.9000` from the second supplier before `18.2750`             |
+| A second quote for the same day is refused               | Met    | `409` naming the supplier, product and day                      |
+| A quote can be corrected, and the log says what changed  | Met    | `18.5000` returned; audit entry holds `changed: ["unitCost"]`   |
+| A quote can be removed and the price survives in the log | Met    | Row gone; removal entry holds the supplier and `18.5000`        |
+| A foreign supplier or product is refused                 | Met    | `404` on both                                                   |
+| Another pharmacy sees nothing and cannot remove          | Met    | Empty list, `404` on removal                                    |
+| Bad input is refused                                     | Met    | Validity before quote, empty correction, malformed id all `400` |
+| Checks green                                             | Met    | See below                                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 29 suites, 279 tests passed |
+| `npm run test:integration` | 23 suites, 218 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files added, one registered in the root module, three test files added,
+this entry. No migration, no dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **Nothing reads a quote into an order yet.** A purchase order line still takes its cost from the client and
+   is not checked against the latest quote. Whether a quote should warn or block is a product decision.
+2. **No currency and no unit of measure on a quote.** The product carries its unit; a supplier quoting a
+   different pack size cannot say so yet.
+3. **Removal is a hard delete**, which is right for a quote but means the row's history lives only in the audit
+   log.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** receiving, as soon as the batch answer arrives, because everything else in purchasing is a
+reading of orders that never close. If it has not arrived, T-040 is the same price reading from the product's
+side: the current best quote per product across the catalogue, which is the buying list a pharmacy actually
+works from, and needs no decision.
