@@ -3494,3 +3494,76 @@ this entry. No migration, no dependency, no change to an existing endpoint.
 **Next task:** T-044, receiving, if the batch answer has arrived. If it has not, the supplier payment table, which
 is the other half of payables and needs no decision: what was paid against which invoice, with the same money
 discipline as everything else.
+
+---
+
+## Cycle 44: 24 December 2026, 20:10-20:14 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-044, supplier payments
+
+**Why this task.** The invoices from T-042 and T-043 say what the pharmacy owes and nothing yet says what it paid.
+This is the other half of payables, and it needs no decision from the owner.
+
+**Scope completed:** `SupplierPayment` in `prisma/schema.prisma` and one migration.
+
+A payment is tenant-scoped, carries the supplier, an optional link to the invoice it settles, the amount as
+`numeric(14,2)`, the day it was paid, a free-text method, an optional reference and a note. The amount has a
+database check that it is above zero, so no code path can record a payment of nothing or a negative one.
+
+The method is free text rather than an enum on purpose: the specification names no payment methods for suppliers,
+and a closed list would be a business rule the owner never made. When he names them, that becomes a check
+constraint and one migration.
+
+The migration turns on row-level security and revokes DELETE from the application role: a payment is a money
+record, corrected by another record rather than removed. Both foreign keys are composite on `(id, tenant_id)`.
+
+**Files changed:**
+
+| File                                                              | Purpose                                  |
+| ----------------------------------------------------------------- | ---------------------------------------- |
+| `prisma/schema.prisma`                                            | The model and two back-relations         |
+| `prisma/migrations/20261224181129_supplier_payment/migration.sql` | Table, indexes, check, RLS, revoke       |
+| `test/integration/supplier-payment.spec.ts`                       | Seven tests against PostgreSQL           |
+| `docs/data-model.md`                                              | Section 6 row now carries the real shape |
+| `PROGRESS.md`                                                     | This entry                               |
+
+**Acceptance criteria status:**
+
+| Criterion                                        | Status | Evidence                                      |
+| ------------------------------------------------ | ------ | --------------------------------------------- |
+| A payment stores its money and date exactly      | Met    | `228.44` and `2026-12-24` read back unchanged |
+| Payments against one invoice add up              | Met    | Two payments sum to `328.44`                  |
+| A payment of nothing is refused                  | Met    | The check constraint rejects `0.00`           |
+| A payment cannot point at another tenant invoice | Met    | Composite foreign key rejects it              |
+| A payment written for another tenant is refused  | Met    | Row-level security refuses the insert         |
+| Another tenant sees nothing                      | Met    | Empty list                                    |
+| The application role cannot delete a payment     | Met    | Permission denied                             |
+| Checks green                                     | Met    | See below                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 31 suites, 298 tests passed |
+| `npm run test:integration` | 26 suites, 245 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One model, one migration, one test file, one doc row, this entry. No dependency, no
+API surface, no change to an existing table.
+
+**Blockers / risks:**
+
+1. **Nothing records a payment yet.** The table is the shape, not the feature.
+2. **A payment can be linked to an invoice of another supplier** at the database level: the composite key checks
+   the tenant, not the supplier pair. The API task must check it, and this is recorded rather than glossed over.
+3. **No allocation table**, so one transfer covering three invoices is three rows or nothing.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-045, the supplier payment API, which must also close the supplier check noted above. Then the
+credit note the owner asked for, which is the honest way to correct an invoice and is the gap named in cycle 43.

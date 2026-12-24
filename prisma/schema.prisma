@@ -91,6 +91,7 @@ model Supplier {
   purchaseOrders   PurchaseOrder[]
   priceQuotes      SupplierPriceQuote[]
   purchaseInvoices PurchaseInvoice[]
+  payments         SupplierPayment[]
 
   @@unique([tenantId, name])
   // Composite key target, so a purchase order can reference a supplier together with its tenant.
@@ -568,10 +569,11 @@ model PurchaseInvoice {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch        Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  supplier      Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  purchaseOrder PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  lines         PurchaseInvoiceLine[]
+  branch           Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier         Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  purchaseOrder    PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines            PurchaseInvoiceLine[]
+  supplierPayments SupplierPayment[]
 
   // The supplier's own numbering, unique inside the pharmacy and the supplier.
   @@unique([supplierId, invoiceNumber])
@@ -597,4 +599,36 @@ model PurchaseInvoiceLine {
   @@unique([id, tenantId])
   @@index([tenantId, purchaseInvoiceId])
   @@map("purchase_invoice_line")
+}
+
+/// Money paid to a supplier, against the invoice it settles.
+///
+/// Tenant-scoped, because a payment is the pharmacy's commitment to that company rather than a counter's
+/// takings. The method is free text rather than a list: the specification names no payment methods for
+/// suppliers, and inventing a closed set would be a business rule the owner never made.
+///
+/// A payment is a money record, so the application role may not delete it. Correcting one is another record,
+/// the same rule sales and invoices carry. One payment covers one invoice here; splitting a payment across
+/// several invoices is a later table, not a column.
+model SupplierPayment {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  purchaseInvoiceId String?  @map("purchase_invoice_id") @db.Uuid
+  amount            Decimal  @db.Decimal(14, 2)
+  paidOn            DateTime @map("paid_on") @db.Date
+  method            String
+  reference         String?
+  note              String?
+  createdBy         String?  @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier         @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  invoice  PurchaseInvoice? @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@unique([id, tenantId])
+  @@index([tenantId, supplierId, paidOn])
+  @@index([tenantId, paidOn])
+  @@map("supplier_payment")
 }
