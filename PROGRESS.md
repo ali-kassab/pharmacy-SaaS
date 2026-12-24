@@ -3409,3 +3409,88 @@ API surface, no change to an existing table.
 
 **Next task:** T-043, the purchase invoice API: record an invoice with its lines against a supplier and branch,
 read it back, and list a supplier's invoices for a date window. No stock, no open decision.
+
+---
+
+## Cycle 43: 24 December 2026, 20:00-20:08 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-043, the purchase invoice API
+
+**Why this task.** T-042 laid the table and nothing could write to it. This cycle makes it usable: record what the
+supplier's paper says, read it back with its lines, and list a supplier's invoices over a date window.
+
+**Scope completed:** `POST /purchase-invoices`, `GET /purchase-invoices/:id` and `GET /purchase-invoices`, scoped
+to the pharmacy of the request.
+
+Recording an invoice checks that the branch, the supplier and every product belong to the pharmacy, and that the
+linked purchase order, when there is one, belongs to the same supplier. The subtotal is the sum of the stored line
+totals, the discount and the tax are read from the body, and the total is computed here: a `total` in the body is
+ignored, and a test sends one to prove it. A discount larger than the subtotal is a `409`, and so is a supplier
+number already recorded, with a message naming the supplier and the number.
+
+The list is newest invoice date first, optionally narrowed to one supplier and to a Cairo-day window.
+
+**One real bug the tests caught, worth recording.** The window came from the shared parser, which returns instants.
+`invoice_date` is a `DATE` column, and comparing a date with a timestamp truncates the timestamp, so a window of
+1 to 24 December silently included 30 November and excluded 24 December. The service now converts both ends to
+whole days in the display timezone before comparing, and the test that failed is the one that now passes.
+
+**Files changed:**
+
+| File                                                    | Purpose                                 |
+| ------------------------------------------------------- | --------------------------------------- |
+| `src/purchase-invoices/purchase-invoices.dto.ts`        | Parsing for the invoice and its lines   |
+| `src/purchase-invoices/purchase-invoices.service.ts`    | Create, read, list, money, audit        |
+| `src/purchase-invoices/purchase-invoices.controller.ts` | The three endpoints                     |
+| `src/purchase-invoices/purchase-invoices.module.ts`     | Module wiring                           |
+| `src/app.module.ts`                                     | Registers `PurchaseInvoicesModule`      |
+| `test/unit/purchase-invoices.dto.spec.ts`               | Eight validation tests                  |
+| `test/unit/purchase-invoices.service.spec.ts`           | Seven service tests                     |
+| `test/integration/purchase-invoices-module.spec.ts`     | Nine tests over HTTP against PostgreSQL |
+| `PROGRESS.md`                                           | This entry                              |
+
+**Acceptance criteria status:**
+
+| Criterion                                    | Status | Evidence                                                            |
+| -------------------------------------------- | ------ | ------------------------------------------------------------------- |
+| An invoice is recorded with its lines        | Met    | `201`, two lines, supplier and branch names resolved                |
+| The total comes from the lines, not the body | Met    | A body total of `1.00` is ignored; `280.54 - 8.44 + 33.00 = 305.10` |
+| A discount above the subtotal is refused     | Met    | `409`                                                               |
+| A supplier number is not recorded twice      | Met    | `409` naming the supplier and the number                            |
+| The invoice reads back with its lines        | Met    | Line totals `228.44` and `52.10`                                    |
+| A supplier's invoices list newest first      | Met    | December before November                                            |
+| The date window is Cairo days                | Met    | 1 to 24 December returns one invoice, not the 30 November one       |
+| Another pharmacy is refused and sees nothing | Met    | `404` on branch, supplier and product; empty list                   |
+| The invoice reaches the audit log            | Met    | `purchase_invoice.created` with supplier, number, total, line count |
+| Checks green                                 | Met    | See below                                                           |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 31 suites, 298 tests passed |
+| `npm run test:integration` | 25 suites, 238 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files added, one registered in the root module, three test files added,
+this entry. No migration, no dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **An invoice can be recorded without the stock arriving.** The two are separate on purpose at this stage, but
+   nothing links them yet, so the pharmacy can owe for goods no batch records.
+2. **No credit note and no payment.** The invoice states a total and a due date; what has been paid against it is
+   not expressible until `SupplierPayment` exists.
+3. **Invoices cannot be corrected through the API.** The database refuses deletion and there is no update endpoint,
+   so a wrong invoice currently needs a credit note that does not exist. That is the next gap to close.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-044, receiving, if the batch answer has arrived. If it has not, the supplier payment table, which
+is the other half of payables and needs no decision: what was paid against which invoice, with the same money
+discipline as everything else.

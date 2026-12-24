@@ -7,6 +7,7 @@ import { BranchesModule } from './branches/branches.module';
 import { CustomersModule } from './customers/customers.module';
 import { PriceQuotesModule } from './price-quotes/price-quotes.module';
 import { ProductsModule } from './products/products.module';
+import { PurchaseInvoicesModule } from './purchase-invoices/purchase-invoices.module';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
@@ -36,6 +37,7 @@ import { PrismaModule } from './prisma/prisma.module';
     CustomersModule,
     SuppliersModule,
     PurchaseOrdersModule,
+    PurchaseInvoicesModule,
     PriceQuotesModule,
     StockModule,
     SalesModule,
