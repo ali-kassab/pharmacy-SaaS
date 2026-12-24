@@ -3030,3 +3030,78 @@ this entry. No migration, no dependency, no change to an existing endpoint.
 **Next task:** receiving, once the batch answer arrives, because every further purchasing reading is a reading
 of a list that never closes. If the answer has not come by the next cycle, T-038 is the supplier price record
 (`SupplierPriceQuote` in section 6), which is a separate table, touches no stock and needs no decision.
+
+---
+
+## Cycle 38: 24 December 2026, 04:56-05:10 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-038, the supplier price record
+
+**Why this task.** Receiving is the next substantial step in purchasing and it waits on the batch answer, which
+has not come. This is the next piece that needs no decision: section 6's `SupplierPriceQuote`, the table behind
+the price comparison section 8 asks for.
+
+**Scope completed:** `SupplierPriceQuote` in `prisma/schema.prisma` and one migration. A quote is one unit cost
+for one product from one supplier on one day, with an optional validity date and a note. It is tenant-scoped
+and reaches the tenant through its supplier and product, both composite foreign keys on `(id, tenant_id)`, so a
+quote cannot point at another pharmacy's supplier or product.
+
+One quote per supplier, product and day: a second one for the same day is a correction of the first, not a
+second row, while the same supplier may quote again on a later day, which is what a price rise looks like. Row
+level security is on the table. Unlike a purchase order, a quote may be updated and removed: recording one
+commits nothing, so a quote entered against the wrong product is a mistake to delete rather than a record to
+reverse. No grant is revoked.
+
+**Files changed:**
+
+| File                                                                  | Purpose                                     |
+| --------------------------------------------------------------------- | ------------------------------------------- |
+| `prisma/schema.prisma`                                                | The model and two back-relations            |
+| `prisma/migrations/20261224025919_supplier_price_quote/migration.sql` | Table, indexes, composite foreign keys, RLS |
+| `test/integration/supplier-price-quote.spec.ts`                       | Eight tests against PostgreSQL              |
+| `docs/data-model.md`                                                  | Section 6 row now carries the real shape    |
+| `PROGRESS.md`                                                         | This entry                                  |
+
+**Acceptance criteria status:**
+
+| Criterion                                           | Status | Evidence                                                  |
+| --------------------------------------------------- | ------ | --------------------------------------------------------- |
+| A quote stores its cost and dates exactly           | Met    | `18.2750`, `2026-12-24`, `2027-01-31` read back unchanged |
+| Two suppliers compare on one product                | Met    | Ordered by cost, `17.9000` before `18.2750`               |
+| A second quote for the same day is refused          | Met    | Unique constraint rejects it                              |
+| A later quote from the same supplier is allowed     | Met    | `2027-01-02` accepted                                     |
+| A quote cannot point at another tenant's product    | Met    | Composite foreign key rejects it                          |
+| A quote written for another tenant is refused       | Met    | Row-level security refuses the insert                     |
+| Another tenant sees nothing                         | Met    | Empty list                                                |
+| A wrongly entered quote can be corrected or removed | Met    | Update and delete both succeed for the application role   |
+| Checks green                                        | Met    | See below                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 263 tests passed |
+| `npm run test:integration` | 22 suites, 209 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One model, one migration, one test file, one doc row, this entry. No dependency, no
+API surface, no change to an existing table.
+
+**Blockers / risks:**
+
+1. **Nothing records a quote yet.** The table is the shape, not the feature; the endpoint is the next task in
+   this area.
+2. **A quote is not used by anything.** An order line still takes its cost from the client, and nothing checks
+   it against the last quote. That link is worth building, but it is a product decision about whether a quote
+   should warn or block.
+3. **No currency column**, because nothing else in the system carries one and the specification names none.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-039, the supplier price API: record a quote, list the quotes for a product across suppliers
+with the cheapest first, and correct or remove one. No stock, no open decision.

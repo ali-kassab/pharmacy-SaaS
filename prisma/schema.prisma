@@ -87,8 +87,9 @@ model Supplier {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         BusinessTenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant         BusinessTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   purchaseOrders PurchaseOrder[]
+  priceQuotes    SupplierPriceQuote[]
 
   @@unique([tenantId, name])
   // Composite key target, so a purchase order can reference a supplier together with its tenant.
@@ -370,13 +371,14 @@ model Product {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant             BusinessTenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  medicine           Medicine?           @relation(fields: [medicineId], references: [id], onDelete: Restrict)
-  stockItems         StockItem[]
-  stockBatches       StockBatch[]
-  stockMovements     StockMovement[]
-  saleLines          SaleLine[]
-  purchaseOrderLines PurchaseOrderLine[]
+  tenant              BusinessTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  medicine            Medicine?            @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  stockItems          StockItem[]
+  stockBatches        StockBatch[]
+  stockMovements      StockMovement[]
+  saleLines           SaleLine[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  supplierPriceQuotes SupplierPriceQuote[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, barcode])
@@ -506,4 +508,30 @@ model SaleLine {
 
   @@index([tenantId, saleId])
   @@map("sale_line")
+}
+
+/// What a supplier said a product costs, on a given day. This is the price comparison of section 8: the
+/// same product quoted by several suppliers, and the same supplier quoting again after a rise.
+///
+/// Tenant-scoped like the rest of purchasing. A quote is not a purchase order: nothing is committed by
+/// recording one, so it may be corrected or removed while it is only a note of what was said.
+model SupplierPriceQuote {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  supplierId String    @map("supplier_id") @db.Uuid
+  productId  String    @map("product_id") @db.Uuid
+  unitCost   Decimal   @map("unit_cost") @db.Decimal(14, 4)
+  quotedOn   DateTime  @map("quoted_on") @db.Date
+  validUntil DateTime? @map("valid_until") @db.Date
+  note       String?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product  Product  @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  // One quote per supplier, product and day: a second one for the same day is a correction, not a second row.
+  @@unique([supplierId, productId, quotedOn])
+  @@index([tenantId, productId, quotedOn])
+  @@map("supplier_price_quote")
 }
