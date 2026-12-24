@@ -3561,9 +3561,97 @@ API surface, no change to an existing table.
 1. **Nothing records a payment yet.** The table is the shape, not the feature.
 2. **A payment can be linked to an invoice of another supplier** at the database level: the composite key checks
    the tenant, not the supplier pair. The API task must check it, and this is recorded rather than glossed over.
-3. **No allocation table**, so one transfer covering three invoices is three rows or nothing.
+3. **No allocation table.** A payment is the money moving and an allocation is what it settled: two facts with
+   different lifetimes. One transfer covering three invoices is currently three rows or nothing, and the honest fix
+   is the allocation table rather than a wider payment row. Recorded as a known shape, not a surprise for when a
+   pharmacy pays one transfer against a month of invoices.
 4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
 5. **D2, D3, D4 and the class-validator approval are unchanged.**
 
 **Next task:** T-045, the supplier payment API, which must also close the supplier check noted above. Then the
 credit note the owner asked for, which is the honest way to correct an invoice and is the gap named in cycle 43.
+
+---
+
+## Cycle 45: 24 December 2026, 23:01-23:08 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-045, the supplier payment API
+
+**Why this task.** T-044 laid the payment table and left one risk open: the database only knows the tenant, so
+nothing there stops a payment settling another supplier's invoice inside the same pharmacy. This cycle writes the
+endpoints and closes that risk in code, which is where it can be closed.
+
+**Scope completed:** `POST /supplier-payments`, `GET /supplier-payments/:id` and `GET /supplier-payments`, plus two
+new fields on the purchase invoice: what has been paid against it and what is still owed.
+
+Recording a payment checks that the supplier belongs to the pharmacy and, when an invoice is named, that the
+invoice belongs to the pharmacy **and to the same supplier**; the second half is the risk from cycle 44, now a
+`409` with a message that says so, and it has a test. The amount must be above zero, the day is a plain date, and
+the method, reference and note stay free text with length limits only, because the specification names no payment
+methods and a closed list would be a business rule the owner never made.
+
+The invoice view now reports `paidTotal` and `outstanding`, the latter never below zero, so a payment means
+something the moment it is recorded rather than sitting in a table nobody reads. The list is newest paid day first
+with an optional supplier and a Cairo-day window, and the `DATE` column is compared as whole days for the reason
+found in cycle 43.
+
+**Files changed:**
+
+| File                                                    | Purpose                                          |
+| ------------------------------------------------------- | ------------------------------------------------ |
+| `src/supplier-payments/supplier-payments.dto.ts`        | Parsing for the payment                          |
+| `src/supplier-payments/supplier-payments.service.ts`    | Create, read, list, supplier check, audit        |
+| `src/supplier-payments/supplier-payments.controller.ts` | The three endpoints                              |
+| `src/supplier-payments/supplier-payments.module.ts`     | Module wiring                                    |
+| `src/purchase-invoices/purchase-invoices.service.ts`    | `paidTotal` and `outstanding` on the view        |
+| `src/app.module.ts`                                     | Registers `SupplierPaymentsModule`               |
+| `test/unit/supplier-payments.dto.spec.ts`               | Seven validation tests                           |
+| `test/unit/supplier-payments.service.spec.ts`           | Seven service tests                              |
+| `test/integration/supplier-payments-module.spec.ts`     | Nine tests over HTTP against PostgreSQL          |
+| `PROGRESS.md`                                           | This entry, and the allocation shape in cycle 44 |
+
+**Acceptance criteria status:**
+
+| Criterion                                          | Status | Evidence                                                       |
+| -------------------------------------------------- | ------ | -------------------------------------------------------------- |
+| A payment is recorded against an invoice           | Met    | `201`, supplier and invoice number resolved                    |
+| The invoice reports what was paid and what is owed | Met    | `200.00` total, `150.00` paid, `50.00` outstanding             |
+| A payment cannot settle another supplier's invoice | Met    | `409` "The purchase invoice belongs to another supplier"       |
+| A payment of nothing is refused                    | Met    | `400` from validation, and the database check behind it        |
+| A payment with no method is refused                | Met    | `400`                                                          |
+| The list is newest first and filters by day        | Met    | `150.00` before `50.00`; a one-day window returns one row      |
+| Another pharmacy sees nothing and cannot read one  | Met    | Empty list, `404` on read                                      |
+| Payments reach the audit log                       | Met    | Two `supplier_payment.created` entries with the invoice number |
+| Checks green                                       | Met    | See below                                                      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 33 suites, 312 tests passed |
+| `npm run test:integration` | 27 suites, 254 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files added, one registered in the root module, one existing service
+extended with two derived fields, three test files added, this entry and one clarification in cycle 44. No
+migration, no dependency.
+
+**Blockers / risks:**
+
+1. **The allocation gap is now written down in cycle 44 in the shape the owner named**: a payment is the money
+   moving, an allocation is what it settled, and they are different facts with different lifetimes.
+2. **A payment can exceed what the invoice owes.** Nothing caps it, because overpaying a supplier is a real thing
+   and the rule for it has not been decided; it is visible in `outstanding`, which stops at zero rather than
+   showing a negative debt.
+3. **No reversal.** A payment recorded wrongly can only be corrected by another record, and the reversing record
+   is the same work as the credit note.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-046, the credit note: the table and the API that let a wrong invoice be corrected by another
+record, which is what the owner asked for and the last gap in this part of purchasing before receiving.
