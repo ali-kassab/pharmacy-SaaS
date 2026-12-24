@@ -87,9 +87,10 @@ model Supplier {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         BusinessTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  purchaseOrders PurchaseOrder[]
-  priceQuotes    SupplierPriceQuote[]
+  tenant           BusinessTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  purchaseOrders   PurchaseOrder[]
+  priceQuotes      SupplierPriceQuote[]
+  purchaseInvoices PurchaseInvoice[]
 
   @@unique([tenantId, name])
   // Composite key target, so a purchase order can reference a supplier together with its tenant.
@@ -125,9 +126,10 @@ model PurchaseOrder {
   createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch   Branch              @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  supplier Supplier            @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  lines    PurchaseOrderLine[]
+  branch           Branch              @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier         Supplier            @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines            PurchaseOrderLine[]
+  purchaseInvoices PurchaseInvoice[]
 
   @@unique([id, tenantId])
   @@index([tenantId, createdAt])
@@ -200,6 +202,7 @@ model Branch {
   stockMovements     StockMovement[]
   sales              Sale[]
   purchaseOrders     PurchaseOrder[]
+  purchaseInvoices   PurchaseInvoice[]
 
   @@unique([tenantId, code])
   // Composite key target: lets child rows reference a branch together with its tenant,
@@ -371,14 +374,15 @@ model Product {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant              BusinessTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  medicine            Medicine?            @relation(fields: [medicineId], references: [id], onDelete: Restrict)
-  stockItems          StockItem[]
-  stockBatches        StockBatch[]
-  stockMovements      StockMovement[]
-  saleLines           SaleLine[]
-  purchaseOrderLines  PurchaseOrderLine[]
-  supplierPriceQuotes SupplierPriceQuote[]
+  tenant               BusinessTenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  medicine             Medicine?             @relation(fields: [medicineId], references: [id], onDelete: Restrict)
+  stockItems           StockItem[]
+  stockBatches         StockBatch[]
+  stockMovements       StockMovement[]
+  saleLines            SaleLine[]
+  purchaseOrderLines   PurchaseOrderLine[]
+  supplierPriceQuotes  SupplierPriceQuote[]
+  purchaseInvoiceLines PurchaseInvoiceLine[]
 
   @@unique([tenantId, name])
   @@unique([tenantId, barcode])
@@ -534,4 +538,63 @@ model SupplierPriceQuote {
   @@unique([supplierId, productId, quotedOn])
   @@index([tenantId, productId, quotedOn])
   @@map("supplier_price_quote")
+}
+
+/// The supplier's invoice for what arrived: the paper that says what the pharmacy owes, as opposed to the
+/// purchase order that said what it asked for.
+///
+/// Tenant-scoped with a receiving branch, and linked to the order it settles when the pharmacy recorded one.
+/// The number is the supplier's own, which is why the unique rule is per supplier: two suppliers may both
+/// send an invoice numbered 1042, and neither is a mistake. This is not owner decision D2, which is about the
+/// pharmacy's own sale numbering.
+///
+/// Stock does not move because of this row. Receiving writes `StockBatch` and `StockMovement`; the invoice
+/// records the money.
+model PurchaseInvoice {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  branchId        String    @map("branch_id") @db.Uuid
+  supplierId      String    @map("supplier_id") @db.Uuid
+  purchaseOrderId String?   @map("purchase_order_id") @db.Uuid
+  invoiceNumber   String    @map("invoice_number")
+  invoiceDate     DateTime  @map("invoice_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  subtotal        Decimal   @db.Decimal(14, 2)
+  discountTotal   Decimal   @default(0) @map("discount_total") @db.Decimal(14, 2)
+  taxTotal        Decimal   @default(0) @map("tax_total") @db.Decimal(14, 2)
+  total           Decimal   @db.Decimal(14, 2)
+  note            String?
+  createdBy       String?   @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  branch        Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier      Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines         PurchaseInvoiceLine[]
+
+  // The supplier's own numbering, unique inside the pharmacy and the supplier.
+  @@unique([supplierId, invoiceNumber])
+  @@unique([id, tenantId])
+  @@index([tenantId, invoiceDate])
+  @@index([tenantId, supplierId, invoiceDate])
+  @@map("purchase_invoice")
+}
+
+/// One line of the supplier's invoice: what arrived, in what quantity, at what cost.
+model PurchaseInvoiceLine {
+  id                String  @id @default(uuid(7)) @db.Uuid
+  tenantId          String  @map("tenant_id") @db.Uuid
+  purchaseInvoiceId String  @map("purchase_invoice_id") @db.Uuid
+  productId         String  @map("product_id") @db.Uuid
+  quantity          Decimal @db.Decimal(14, 3)
+  unitCost          Decimal @map("unit_cost") @db.Decimal(14, 4)
+  lineTotal         Decimal @map("line_total") @db.Decimal(14, 2)
+
+  invoice PurchaseInvoice @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@unique([id, tenantId])
+  @@index([tenantId, purchaseInvoiceId])
+  @@map("purchase_invoice_line")
 }

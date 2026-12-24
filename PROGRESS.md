@@ -3333,3 +3333,79 @@ dependency, no change to an existing endpoint.
 **Next task:** receiving, as soon as the batch answer arrives. Until then, T-042 is the purchase invoice shell:
 the table the specification names for what the supplier's invoice says, which is the step between receiving and
 payables and needs no decision to design.
+
+---
+
+## Cycle 42: 24 December 2026, 16:59-17:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-042, the purchase invoice shell
+
+**Why this task.** Receiving is still waiting on the batch answer, and the table between receiving and payables is
+not: the supplier's invoice, which says what the pharmacy owes rather than what it asked for. This cycle lays
+that table, the same way inventory and purchasing began.
+
+**Scope completed:** `PurchaseInvoice` and `PurchaseInvoiceLine` in `prisma/schema.prisma` and one migration.
+
+An invoice is tenant-scoped with a receiving branch, carries the supplier's own number, the invoice date, an
+optional due date, subtotal, discount, tax and total as `numeric(14,2)`, and an optional link to the purchase
+order it settles. The number is unique per supplier inside the pharmacy rather than globally, because two
+suppliers may both send an invoice numbered 1042 and neither is a mistake. This is deliberately not owner
+decision D2, which is about the pharmacy's own sale numbering; this number comes from the supplier.
+
+Both foreign keys to branch, supplier and product are composite on `(id, tenant_id)`, and the link to the order
+is too, so an invoice cannot point at another pharmacy's branch, supplier, product or order. The migration turns
+on row-level security for both tables and revokes DELETE from the application role: an invoice is a money record,
+corrected by a credit note, not deleted. Stock does not move here at all; receiving writes the batches and
+movements.
+
+**Files changed:**
+
+| File                                                              | Purpose                                      |
+| ----------------------------------------------------------------- | -------------------------------------------- |
+| `prisma/schema.prisma`                                            | Two models and three back-relations          |
+| `prisma/migrations/20261224150255_purchase_invoice/migration.sql` | Tables, indexes, composite keys, RLS, revoke |
+| `test/integration/purchase-invoice.spec.ts`                       | Seven tests against PostgreSQL               |
+| `docs/data-model.md`                                              | Section 6 row now carries the real shape     |
+| `PROGRESS.md`                                                     | This entry                                   |
+
+**Acceptance criteria status:**
+
+| Criterion                                          | Status | Evidence                                                      |
+| -------------------------------------------------- | ------ | ------------------------------------------------------------- |
+| An invoice stores its money and dates exactly      | Met    | `253.00`, `228.44`, `8.44`, `33.00`, the two dates, unchanged |
+| A line stores quantity and cost exactly            | Met    | `12.500` and `18.2750` read back unchanged                    |
+| The supplier number is unique per supplier         | Met    | The second invoice with the same number is refused            |
+| Two pharmacies may hold the same supplier number   | Met    | Accepted under the second tenant                              |
+| No cross-tenant branch, supplier, product or order | Met    | Composite foreign keys reject it                              |
+| A row written for another tenant is refused        | Met    | Row-level security refuses the insert                         |
+| Another tenant sees nothing                        | Met    | Empty invoice and line lists                                  |
+| The application role cannot delete                 | Met    | Permission denied on the invoice and on the lines             |
+| Checks green                                       | Met    | See below                                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 29 suites, 283 tests passed |
+| `npm run test:integration` | 24 suites, 229 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two models, one migration, one test file, one doc row, this entry. No dependency, no
+API surface, no change to an existing table.
+
+**Blockers / risks:**
+
+1. **Nothing writes an invoice yet.** The table is the shape, not the feature.
+2. **No credit note table**, so "corrected by a credit note" is a rule this schema states and cannot yet express.
+3. **No payment state on the invoice.** `SupplierPayment` is the next table in this area; until it exists the
+   invoice cannot say what is still owed.
+4. **The batch question from cycle 29 is still open with the owner.** It blocks receiving, not this table.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-043, the purchase invoice API: record an invoice with its lines against a supplier and branch,
+read it back, and list a supplier's invoices for a date window. No stock, no open decision.
