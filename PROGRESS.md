@@ -3186,3 +3186,71 @@ this entry. No migration, no dependency, no change to an existing endpoint.
 reading of orders that never close. If it has not arrived, T-040 is the same price reading from the product's
 side: the current best quote per product across the catalogue, which is the buying list a pharmacy actually
 works from, and needs no decision.
+
+---
+
+## Cycle 40: 24 December 2026, 10:58-11:14 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-040, the buying list
+
+**Why this task.** The price module can record and compare, but a pharmacy does not work from a list of quotes;
+it works from the question "who is cheapest for this product now". This cycle answers that for the whole
+catalogue in one call.
+
+**Scope completed:** `GET /price-quotes/best`. One row per product that has a current quote: the cheapest
+supplier, its cost, the day it quoted, its validity date, and how many suppliers have quoted that product, which
+says how thin the choice is. Rows are ordered by product name so the list reads like a catalogue.
+
+A quote is current when it has no validity date or its validity date has not passed. The day is read in the
+display timezone (`Africa/Cairo`), so a quote valid until today is still good for the rest of the local day, and
+the comparison uses the same day rule as the rest of the system. A product whose only quotes have expired is
+left out rather than shown with a stale price.
+
+**Files changed:**
+
+| File                                           | Purpose                            |
+| ---------------------------------------------- | ---------------------------------- |
+| `src/price-quotes/price-quotes.service.ts`     | `best`, and the current-quote rule |
+| `src/price-quotes/price-quotes.controller.ts`  | `GET /price-quotes/best`           |
+| `test/unit/price-quotes.service.spec.ts`       | Two new tests, nine in total       |
+| `test/integration/price-quotes-module.spec.ts` | Two new tests, eleven in total     |
+| `PROGRESS.md`                                  | This entry                         |
+
+**Acceptance criteria status:**
+
+| Criterion                                   | Status | Evidence                                                      |
+| ------------------------------------------- | ------ | ------------------------------------------------------------- |
+| The cheapest current quote wins per product | Met    | `17.9000` chosen over `18.2750` for the same product          |
+| Expired quotes are left out                 | Met    | A product quoted only with a November validity date is absent |
+| The list says how many suppliers quoted     | Met    | `supplierCount: 2` for the product with two current quotes    |
+| Another pharmacy sees an empty list         | Met    | Empty array                                                   |
+| Checks green                                | Met    | See below                                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 29 suites, 281 tests passed |
+| `npm run test:integration` | 23 suites, 220 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test files extended, this entry. No migration, no
+dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **The list has no cap.** It returns every product with a current quote, and the query loads every current
+   quote to work it out. A catalogue of thousands would want a page and an index-driven query; the index on
+   `(tenant_id, product_id, quoted_on)` exists, but the selection happens in the service.
+2. **Nothing feeds an order line from it yet.** The buying list is a reading, not a price the order enforces.
+3. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** receiving, as soon as the batch answer arrives. Until then, T-041 is the supplier page: one
+supplier with its current prices and its open orders together, which is what a buyer looks at before calling a
+supplier, and needs no decision.

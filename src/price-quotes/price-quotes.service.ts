@@ -1,6 +1,8 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import { DISPLAY_TIME_ZONE } from '../common/date-window';
+import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import {
   parseCreatePriceQuote,
@@ -19,6 +21,18 @@ export interface PriceQuoteView {
   validUntil: Date | null;
   note: string | null;
   createdAt: Date;
+}
+
+export interface BestPriceView {
+  productId: string;
+  productName: string;
+  supplierId: string;
+  supplierName: string;
+  unitCost: string;
+  quotedOn: Date;
+  validUntil: Date | null;
+  /** How many suppliers have a current quote for this product, which says how thin the choice is. */
+  supplierCount: number;
 }
 
 const PRICE_QUOTE_FIELDS = {
@@ -94,6 +108,55 @@ export class PriceQuotesService {
         })
         .then((rows) => rows.map(toView)),
     );
+  }
+
+  /**
+   * The best current price for every product that has one, which is the buying list a pharmacy works from.
+   *
+   * "Current" means the quote has not expired: no validity date, or one that has not passed. The day is read
+   * in the display timezone, so a quote valid until today is still good for the rest of the Cairo day. Among
+   * the current quotes for one product the cheapest wins, and the more recent one wins a tie.
+   */
+  async best(tenantId: string): Promise<BestPriceView[]> {
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const quotes = await tx.supplierPriceQuote.findMany({
+        where: {
+          tenantId,
+          OR: [{ validUntil: null }, { validUntil: { gte: new Date(`${today}T00:00:00.000Z`) } }],
+        },
+        orderBy: [{ unitCost: 'asc' }, { quotedOn: 'desc' }],
+        select: PRICE_QUOTE_FIELDS,
+      });
+
+      const best = new Map<string, { view: BestPriceView; suppliers: Set<string> }>();
+      for (const row of quotes) {
+        const existing = best.get(row.productId);
+        if (!existing) {
+          best.set(row.productId, {
+            view: {
+              productId: row.productId,
+              productName: row.product.name,
+              supplierId: row.supplierId,
+              supplierName: row.supplier.name,
+              unitCost: row.unitCost.toFixed(4),
+              quotedOn: row.quotedOn,
+              validUntil: row.validUntil,
+              supplierCount: 1,
+            },
+            suppliers: new Set([row.supplierId]),
+          });
+          continue;
+        }
+        existing.suppliers.add(row.supplierId);
+        existing.view.supplierCount = existing.suppliers.size;
+      }
+
+      return [...best.values()]
+        .map((entry) => entry.view)
+        .sort((left, right) => left.productName.localeCompare(right.productName));
+    });
   }
 
   async create(tenantId: string, actorUserId: string, body: unknown): Promise<PriceQuoteView> {

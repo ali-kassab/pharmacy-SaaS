@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { PriceQuoteView, PriceQuotesService } from './price-quotes.service';
+import { BestPriceView, PriceQuoteView, PriceQuotesService } from './price-quotes.service';
 
 /** What suppliers want for what this pharmacy buys. */
 @Controller('price-quotes')
@@ -43,6 +43,12 @@ export class PriceQuotesController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: PriceQuoteView[] }> {
     return { data: await this.priceQuotes.list(this.context(request).tenantId, query) };
+  }
+
+  /** The best current price for each product, which is the buying list. */
+  @Get('best')
+  async best(@Req() request: RequestWithTenantContext): Promise<{ data: BestPriceView[] }> {
+    return { data: await this.priceQuotes.best(this.context(request).tenantId) };
   }
 
   @Post()

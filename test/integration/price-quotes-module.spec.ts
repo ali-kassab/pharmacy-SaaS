@@ -152,6 +152,45 @@ describe('price quotes module (integration)', () => {
     });
   });
 
+  it('lists the best current price per product and leaves expired quotes out', async () => {
+    const expiredProduct = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Expired ${suffix}`,
+        unit: 'box',
+        sellPrice: '10.0000',
+      },
+    });
+    await call('post', '/price-quotes', {
+      supplierId: supplierOne,
+      productId: expiredProduct.id,
+      unitCost: '5.0000',
+      quotedOn: '2026-11-01',
+      validUntil: '2026-11-30',
+    });
+
+    const response = await call('get', '/price-quotes/best');
+
+    expect(response.status).toBe(200);
+    const rows = response.body.data;
+    const panadol = rows.find((row: { productId: string }) => row.productId === productA);
+    expect(panadol).toMatchObject({
+      supplierName: `Ibn Sina ${suffix}`,
+      unitCost: '17.9000',
+      supplierCount: 2,
+    });
+    expect(rows.some((row: { productId: string }) => row.productId === expiredProduct.id)).toBe(
+      false,
+    );
+  });
+
+  it('keeps another pharmacy out of the buying list', async () => {
+    const response = await call('get', 'B:/price-quotes/best');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([]);
+  });
+
   it('refuses a second quote from the same supplier on the same day', async () => {
     const response = await call('post', '/price-quotes', {
       supplierId: supplierOne,
@@ -174,12 +213,12 @@ describe('price quotes module (integration)', () => {
       where: { tenantId: tenantA, entityType: 'supplier_price_quote' },
       orderBy: { createdAt: 'asc' },
     });
-    expect(entries.map((entry) => entry.action)).toEqual([
-      'supplier_price_quote.created',
+    const forThisQuote = entries.filter((entry) => entry.entityId === quoteId);
+    expect(forThisQuote.map((entry) => entry.action)).toEqual([
       'supplier_price_quote.created',
       'supplier_price_quote.updated',
     ]);
-    expect(entries[2].metadata).toEqual({ changed: ['unitCost'] });
+    expect(forThisQuote[1].metadata).toEqual({ changed: ['unitCost'] });
   });
 
   it('refuses a validity date before the quote, and an empty correction', async () => {

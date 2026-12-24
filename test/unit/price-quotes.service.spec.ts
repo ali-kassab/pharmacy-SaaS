@@ -152,6 +152,54 @@ describe('PriceQuotesService', () => {
     });
   });
 
+  it('picks the cheapest current quote per product and ignores expired ones', async () => {
+    const tx = baseTx({
+      supplierPriceQuote: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+        delete: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([
+          row({ unitCost: new Prisma.Decimal('17.9000'), supplierId: 'supplier-two' }),
+          row({ unitCost: new Prisma.Decimal('18.2750') }),
+          row({
+            id: 'second-product',
+            productId: '88888888-8888-7888-8888-888888888888',
+            product: { name: 'Augmentin' },
+            unitCost: new Prisma.Decimal('52.1000'),
+          }),
+        ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const best = await service.best(TENANT);
+
+    expect(best).toHaveLength(2);
+    expect(best.map((entry) => entry.productName)).toEqual(['Augmentin', 'Panadol']);
+    const panadol = best.find((entry) => entry.productName === 'Panadol');
+    expect(panadol).toMatchObject({
+      supplierId: 'supplier-two',
+      unitCost: '17.9000',
+      supplierCount: 2,
+    });
+    expect(tx.supplierPriceQuote.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId: TENANT,
+          OR: [{ validUntil: null }, { validUntil: { gte: expect.any(Date) } }],
+        },
+        orderBy: [{ unitCost: 'asc' }, { quotedOn: 'desc' }],
+      }),
+    );
+  });
+
+  it('reports an empty buying list when nothing is quoted', async () => {
+    const { service } = serviceWith(baseTx());
+
+    expect(await service.best(TENANT)).toEqual([]);
+  });
+
   it('records which fields changed on a correction, not the old price', async () => {
     const tx = baseTx({
       supplierPriceQuote: {
