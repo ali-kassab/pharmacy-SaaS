@@ -504,6 +504,47 @@ describe('purchase orders module (integration)', () => {
     expect(response.status).toBe(404);
   });
 
+  it('shows the pharmacy picture across branches', async () => {
+    const branch = await owner.branch.create({
+      data: { tenantId: tenantA, name: 'Zamalek', code: `ZAM-${suffix}` },
+    });
+    const raised = await call('post', `/branches/${branch.id}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: productOne, quantity: '3.000', unitCost: '10.0000' }],
+    });
+    await call('post', `/branches/${branch.id}/purchase-orders/${raised.body.data.id}/send`);
+
+    const response = await call('get', '/purchase-orders/open');
+
+    expect(response.status).toBe(200);
+    const open = response.body.data;
+    const zamalek = open.branches.find((row: { branchId: string }) => row.branchId === branch.id);
+    expect(zamalek).toEqual({
+      branchId: branch.id,
+      branchName: 'Zamalek',
+      orderCount: 1,
+      total: '30.00',
+    });
+    expect(open.branches.length).toBeGreaterThan(1);
+    expect(open.suppliers.some((row: { supplierId: string }) => row.supplierId === supplierA)).toBe(
+      true,
+    );
+    const branchTotals = open.branches.reduce(
+      (sum: number, row: { total: string }) => sum + Number(row.total),
+      0,
+    );
+    expect(branchTotals.toFixed(2)).toBe(open.total);
+  });
+
+  it('keeps another pharmacy out of the pharmacy-wide picture', async () => {
+    const response = await call('get', 'B:/purchase-orders/open');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.orderCount).toBe(0);
+    expect(response.body.data.suppliers).toEqual([]);
+    expect(response.body.data.branches).toEqual([]);
+  });
+
   it('refuses a malformed branch and order id', async () => {
     const badBranch = await call('get', '/branches/not-a-uuid/purchase-orders');
     expect(badBranch.status).toBe(400);

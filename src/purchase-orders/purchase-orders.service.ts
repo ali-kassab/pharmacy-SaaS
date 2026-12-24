@@ -52,6 +52,20 @@ export interface OpenOrdersBySupplierView {
   earliestExpectedAt: Date | null;
 }
 
+export interface OpenOrdersByBranchView {
+  branchId: string;
+  branchName: string;
+  orderCount: number;
+  total: string;
+}
+
+export interface OpenOrdersAcrossBranchesView {
+  orderCount: number;
+  total: string;
+  suppliers: OpenOrdersBySupplierView[];
+  branches: OpenOrdersByBranchView[];
+}
+
 export interface OpenOrdersView {
   branchId: string;
   orderCount: number;
@@ -64,6 +78,72 @@ const MONEY = Prisma.Decimal.ROUND_HALF_UP;
 
 function toMoney(value: Prisma.Decimal): Prisma.Decimal {
   return value.toDecimalPlaces(2, MONEY);
+}
+
+type OpenOrderRow = {
+  supplierId: string;
+  orderedAt: Date | null;
+  expectedAt: Date | null;
+  supplier: { name: string };
+  lines: { lineTotal: Prisma.Decimal }[];
+};
+
+/**
+ * Groups open orders by supplier and adds up what they commit.
+ *
+ * The grouping happens here rather than in the database because the money lives on the lines and the
+ * supplier on the order, and a pharmacy's open orders are counted in dozens.
+ */
+function summariseOpenOrders(orders: OpenOrderRow[]): {
+  orderCount: number;
+  total: string;
+  suppliers: OpenOrdersBySupplierView[];
+} {
+  const bySupplier = new Map<string, OpenOrdersBySupplierView>();
+  let total = new Prisma.Decimal(0);
+
+  for (const order of orders) {
+    const orderTotal = order.lines.reduce(
+      (sum, line) => sum.plus(line.lineTotal),
+      new Prisma.Decimal(0),
+    );
+    total = total.plus(orderTotal);
+
+    const existing = bySupplier.get(order.supplierId);
+    if (!existing) {
+      bySupplier.set(order.supplierId, {
+        supplierId: order.supplierId,
+        supplierName: order.supplier.name,
+        orderCount: 1,
+        total: toMoney(orderTotal).toFixed(2),
+        oldestOrderedAt: order.orderedAt,
+        earliestExpectedAt: order.expectedAt,
+      });
+      continue;
+    }
+
+    existing.orderCount += 1;
+    existing.total = toMoney(new Prisma.Decimal(existing.total).plus(orderTotal)).toFixed(2);
+    if (
+      order.orderedAt !== null &&
+      (existing.oldestOrderedAt === null || order.orderedAt < existing.oldestOrderedAt)
+    ) {
+      existing.oldestOrderedAt = order.orderedAt;
+    }
+    if (
+      order.expectedAt !== null &&
+      (existing.earliestExpectedAt === null || order.expectedAt < existing.earliestExpectedAt)
+    ) {
+      existing.earliestExpectedAt = order.expectedAt;
+    }
+  }
+
+  const suppliers = [...bySupplier.values()].sort((left, right) => {
+    const difference = new Prisma.Decimal(right.total).comparedTo(left.total);
+    return difference !== 0 ? difference : left.supplierName.localeCompare(right.supplierName);
+  });
+
+  return { orderCount: orders.length, total: toMoney(total).toFixed(2), suppliers };
 }
 
 /**
@@ -147,6 +227,7 @@ export class PurchaseOrdersService {
         orderBy: { orderedAt: 'asc' },
         select: {
           id: true,
+          branchId: true,
           supplierId: true,
           orderedAt: true,
           expectedAt: true,
@@ -155,56 +236,60 @@ export class PurchaseOrdersService {
         },
       });
 
-      const bySupplier = new Map<string, OpenOrdersBySupplierView>();
-      let total = new Prisma.Decimal(0);
+      const summary = summariseOpenOrders(orders);
+      return { branchId, ...summary };
+    });
+  }
 
+  /**
+   * The same picture across every branch, for a buyer working for the pharmacy rather than for one
+   * counter. The supplier rows are the whole pharmacy's; the branch rows say where each order is going.
+   */
+  async openAll(tenantId: string): Promise<OpenOrdersAcrossBranchesView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const orders = await tx.purchaseOrder.findMany({
+        where: { tenantId, status: { in: ['ORDERED', 'PARTIALLY_RECEIVED'] } },
+        orderBy: { orderedAt: 'asc' },
+        select: {
+          id: true,
+          branchId: true,
+          supplierId: true,
+          orderedAt: true,
+          expectedAt: true,
+          supplier: { select: { name: true } },
+          branch: { select: { name: true } },
+          lines: { select: { lineTotal: true } },
+        },
+      });
+
+      const summary = summariseOpenOrders(orders);
+
+      const byBranch = new Map<string, OpenOrdersByBranchView>();
       for (const order of orders) {
         const orderTotal = order.lines.reduce(
           (sum, line) => sum.plus(line.lineTotal),
           new Prisma.Decimal(0),
         );
-        total = total.plus(orderTotal);
-
-        const existing = bySupplier.get(order.supplierId);
+        const existing = byBranch.get(order.branchId);
         if (!existing) {
-          bySupplier.set(order.supplierId, {
-            supplierId: order.supplierId,
-            supplierName: order.supplier.name,
+          byBranch.set(order.branchId, {
+            branchId: order.branchId,
+            branchName: order.branch.name,
             orderCount: 1,
             total: toMoney(orderTotal).toFixed(2),
-            oldestOrderedAt: order.orderedAt,
-            earliestExpectedAt: order.expectedAt,
           });
           continue;
         }
-
         existing.orderCount += 1;
         existing.total = toMoney(new Prisma.Decimal(existing.total).plus(orderTotal)).toFixed(2);
-        if (
-          order.orderedAt !== null &&
-          (existing.oldestOrderedAt === null || order.orderedAt < existing.oldestOrderedAt)
-        ) {
-          existing.oldestOrderedAt = order.orderedAt;
-        }
-        if (
-          order.expectedAt !== null &&
-          (existing.earliestExpectedAt === null || order.expectedAt < existing.earliestExpectedAt)
-        ) {
-          existing.earliestExpectedAt = order.expectedAt;
-        }
       }
 
-      const suppliers = [...bySupplier.values()].sort((left, right) => {
+      const branches = [...byBranch.values()].sort((left, right) => {
         const difference = new Prisma.Decimal(right.total).comparedTo(left.total);
-        return difference !== 0 ? difference : left.supplierName.localeCompare(right.supplierName);
+        return difference !== 0 ? difference : left.branchName.localeCompare(right.branchName);
       });
 
-      return {
-        branchId,
-        orderCount: orders.length,
-        total: toMoney(total).toFixed(2),
-        suppliers,
-      };
+      return { ...summary, branches };
     });
   }
 

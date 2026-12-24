@@ -506,6 +506,72 @@ describe('PurchaseOrdersService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('adds up the pharmacy picture across branches', async () => {
+    const tx = baseTx({
+      purchaseOrder: {
+        create: jest.fn(),
+        findFirst: jest.fn(),
+        updateMany: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: ORDER,
+            branchId: BRANCH,
+            supplierId: SUPPLIER,
+            orderedAt: new Date('2026-12-20T09:00:00Z'),
+            expectedAt: null,
+            supplier: { name: 'Nile Medical' },
+            branch: { name: 'Main' },
+            lines: [{ lineTotal: new Prisma.Decimal('100.00') }],
+          },
+          {
+            id: '88888888-8888-7888-8888-888888888888',
+            branchId: '99999999-9999-7999-8999-999999999999',
+            supplierId: SUPPLIER,
+            orderedAt: new Date('2026-12-21T09:00:00Z'),
+            expectedAt: null,
+            supplier: { name: 'Nile Medical' },
+            branch: { name: 'Dokki' },
+            lines: [{ lineTotal: new Prisma.Decimal('50.50') }],
+          },
+        ]),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const open = await service.openAll(TENANT);
+
+    expect(open.orderCount).toBe(2);
+    expect(open.total).toBe('150.50');
+    expect(open.suppliers).toHaveLength(1);
+    expect(open.suppliers[0]).toMatchObject({
+      supplierName: 'Nile Medical',
+      orderCount: 2,
+      total: '150.50',
+    });
+    expect(open.branches).toEqual([
+      { branchId: BRANCH, branchName: 'Main', orderCount: 1, total: '100.00' },
+      {
+        branchId: '99999999-9999-7999-8999-999999999999',
+        branchName: 'Dokki',
+        orderCount: 1,
+        total: '50.50',
+      },
+    ]);
+    expect(tx.purchaseOrder.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: TENANT, status: { in: ['ORDERED', 'PARTIALLY_RECEIVED'] } },
+      }),
+    );
+  });
+
+  it('reports an empty pharmacy picture when nothing is on order', async () => {
+    const { service } = serviceWith(baseTx());
+
+    const open = await service.openAll(TENANT);
+
+    expect(open).toEqual({ orderCount: 0, total: '0.00', suppliers: [], branches: [] });
+  });
+
   it('reads an order that is not there as not found', async () => {
     const { service } = serviceWith(baseTx());
 

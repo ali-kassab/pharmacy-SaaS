@@ -2960,3 +2960,73 @@ and this entry. No dependency, no new column, no change to an existing endpoint'
 **Next task:** T-037, the pharmacy-wide open order picture: the same reading as T-035 without a branch filter,
 for a buyer working across branches. It touches no stock and needs no open decision. Receiving remains the next
 substantial step and still waits on the batch answer.
+
+---
+
+## Cycle 37: 24 December 2026, 01:55-02:01 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-037, the pharmacy-wide open order picture
+
+**Why this task.** T-035 reads one branch. A buyer working for the pharmacy, not for a counter, needs the same
+answer across every branch, and needs to know which branch each order is going to.
+
+**Scope completed:** `GET /purchase-orders/open`. The supplier rows are the whole pharmacy's, with the order
+count, the money committed, the oldest sent date and the earliest expected delivery; a second list says the
+same thing per branch, so the buyer can see where the money is going. Both lists are ordered by what they come
+to, largest first, and the pharmacy total sits at the top. Drafts and cancelled orders are left out, exactly as
+in the branch reading.
+
+The grouping code is now shared between the two readings rather than copied, so a change to how an open order
+is summed cannot drift between them. The branch controller and this one are separate controllers on one
+service: `branches/:branchId/purchase-orders` for the counter, `purchase-orders` for the pharmacy.
+
+**Files changed:**
+
+| File                                                         | Purpose                              |
+| ------------------------------------------------------------ | ------------------------------------ |
+| `src/purchase-orders/purchase-orders.service.ts`             | `openAll`, and the shared summariser |
+| `src/purchase-orders/purchase-orders-overview.controller.ts` | The pharmacy-wide endpoint           |
+| `src/purchase-orders/purchase-orders.module.ts`              | Registers the second controller      |
+| `test/unit/purchase-orders.service.spec.ts`                  | Two new tests, twenty-three in total |
+| `test/integration/purchase-orders-module.spec.ts`            | Two new tests, twenty-five in total  |
+| `PROGRESS.md`                                                | This entry                           |
+
+**Acceptance criteria status:**
+
+| Criterion                                    | Status | Evidence                                             |
+| -------------------------------------------- | ------ | ---------------------------------------------------- |
+| The pharmacy picture covers every branch     | Met    | A new branch's sent order appears in the branch list |
+| The branch rows add up to the pharmacy total | Met    | The branch totals sum to the reported total          |
+| Supplier rows span the pharmacy              | Met    | The supplier from another branch is present          |
+| Drafts and cancelled orders are left out     | Met    | Same rule as T-035, same shared code                 |
+| Another pharmacy sees an empty picture       | Met    | Zero orders, empty supplier and branch lists         |
+| Checks green                                 | Met    | See below                                            |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 27 suites, 263 tests passed |
+| `npm run test:integration` | 21 suites, 201 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One controller added, one module and one service extended, two test files extended,
+this entry. No migration, no dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **Still nothing is received**, so every sent order stays in both pictures indefinitely. Receiving is the
+   task that closes them, and it waits on the batch answer.
+2. **No date window or supplier filter** on either reading. The set is every open order of the pharmacy, which
+   is bounded in practice but not in the query.
+3. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** receiving, once the batch answer arrives, because every further purchasing reading is a reading
+of a list that never closes. If the answer has not come by the next cycle, T-038 is the supplier price record
+(`SupplierPriceQuote` in section 6), which is a separate table, touches no stock and needs no decision.
