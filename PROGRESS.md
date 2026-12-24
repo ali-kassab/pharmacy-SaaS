@@ -3254,3 +3254,14 @@ dependency, no change to an existing endpoint.
 **Next task:** receiving, as soon as the batch answer arrives. Until then, T-041 is the supplier page: one
 supplier with its current prices and its open orders together, which is what a buyer looks at before calling a
 supplier, and needs no decision.
+
+---
+
+## Note: contribution attribution experiment, 24 December 2026
+
+This commit exists to answer one question: whether a commit authored with `alykassab.dev@gmail.com` is attributed
+to the repository owner's GitHub account, when commits authored with `alikassab155@gmail.com` are not showing on
+the contribution calendar. Nothing in the application changed.
+
+The identity is set for this commit alone, with `git -c user.name -c user.email`. The repository configuration
+is unchanged and no history was rewritten.
