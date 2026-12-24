@@ -3265,3 +3265,71 @@ the contribution calendar. Nothing in the application changed.
 
 The identity is set for this commit alone, with `git -c user.name -c user.email`. The repository configuration
 is unchanged and no history was rewritten.
+
+---
+
+## Cycle 41: 24 December 2026, 13:58-14:17 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-041, the supplier page
+
+**Why this task.** A buyer about to call a supplier needs three things on one screen: who they are, what is still
+coming from them, and what they charge now. All three already exist as separate readings; this cycle puts them
+behind one call.
+
+**Scope completed:** `GET /suppliers/:id/overview`. It returns the supplier record, the orders that have been sent
+and not yet fully received from that supplier across every branch (with the branch name, the status, the dates,
+the line count and the money), and the current price per product: for each product the supplier has quoted, the
+newest quote that has not expired.
+
+The two rules are the ones already in force, not new ones: an open order is `ORDERED` or `PARTIALLY_RECEIVED`, and
+a quote is current when it has no validity date or the date has not passed, read against the display timezone so
+a quote valid until today lasts the rest of the local day. A supplier that is not in the pharmacy is a `404`.
+
+**Files changed:**
+
+| File                                        | Purpose                                       |
+| ------------------------------------------- | --------------------------------------------- |
+| `src/suppliers/suppliers.service.ts`        | `overview`, with the order and price readings |
+| `src/suppliers/suppliers.controller.ts`     | `GET /suppliers/:id/overview`                 |
+| `test/unit/suppliers.service.spec.ts`       | Two new tests, nine in total                  |
+| `test/integration/suppliers-module.spec.ts` | Two new tests, twelve in total                |
+| `PROGRESS.md`                               | This entry                                    |
+
+**Acceptance criteria status:**
+
+| Criterion                                                             | Status | Evidence                                                   |
+| --------------------------------------------------------------------- | ------ | ---------------------------------------------------------- |
+| One call returns the supplier, its open orders and its current prices | Met    | All three sections in the response                         |
+| Open orders are the sent and not fully received ones                  | Met    | A sent order appears; the money is the sum of its lines    |
+| The newest current quote stands per product                           | Met    | A newer quote wins over an older one for the same product  |
+| Expired quotes are left out                                           | Met    | The November quote with a November validity date is absent |
+| Another pharmacy cannot read the page                                 | Met    | `404`                                                      |
+| Checks green                                                          | Met    | See below                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 29 suites, 283 tests passed |
+| `npm run test:integration` | 23 suites, 222 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files extended, two test files extended, this entry. No migration, no
+dependency, no change to an existing endpoint.
+
+**Blockers / risks:**
+
+1. **No paging on either list.** A supplier with years of open orders or hundreds of products returns them all.
+2. **The page reads three tables in one transaction**, which is right for consistency but means it is the
+   heaviest read in the module so far. Nothing measured yet; worth watching when the screens land.
+3. **The batch question from cycle 29 is still open with the owner.** Unchanged here.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** receiving, as soon as the batch answer arrives. Until then, T-042 is the purchase invoice shell:
+the table the specification names for what the supplier's invoice says, which is the step between receiving and
+payables and needs no decision to design.

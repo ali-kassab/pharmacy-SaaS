@@ -65,6 +65,11 @@ describe('suppliers module (integration)', () => {
   afterAll(async () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
+    await owner.purchaseOrderLine.deleteMany({ where: { tenantId: tenants } });
+    await owner.purchaseOrder.deleteMany({ where: { tenantId: tenants } });
+    await owner.supplierPriceQuote.deleteMany({ where: { tenantId: tenants } });
+    await owner.product.deleteMany({ where: { tenantId: tenants } });
+    await owner.branch.deleteMany({ where: { tenantId: tenants } });
     await owner.supplier.deleteMany({ where: { tenantId: tenants } });
     await owner.membership.deleteMany({ where: { tenantId: tenants } });
     await owner.businessTenant.deleteMany({ where: { id: tenants } });
@@ -157,6 +162,71 @@ describe('suppliers module (integration)', () => {
     expect(entries[1].metadata).toEqual({ changed: ['name', 'note'] });
     expect(entries[2].metadata).toEqual({ changed: ['isActive'] });
     expect(JSON.stringify(entries)).not.toContain('+20 2 2345 6789');
+  });
+
+  it('shows the supplier with its open orders and its current prices', async () => {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Panadol overview ${suffix}`,
+        unit: 'box',
+        sellPrice: '27.3500',
+      },
+    });
+
+    const quote = await call('post', '/price-quotes', {
+      supplierId: supplierA,
+      productId: product.id,
+      unitCost: '18.2750',
+      quotedOn: '2026-12-24',
+    });
+    expect(quote.status).toBe(201);
+
+    const expired = await call('post', '/price-quotes', {
+      supplierId: supplierA,
+      productId: product.id,
+      unitCost: '15.0000',
+      quotedOn: '2026-11-01',
+      validUntil: '2026-11-30',
+    });
+    expect(expired.status).toBe(201);
+
+    // The suite switched this supplier off earlier, and an order cannot be raised against a switched-off one.
+    const switchedOn = await call('patch', `/suppliers/${supplierA}`, { isActive: true });
+    expect(switchedOn.status).toBe(200);
+
+    const branch = await owner.branch.create({
+      data: { tenantId: tenantA, name: 'Main', code: `OVW-${suffix}` },
+    });
+
+    const order = await call('post', `/branches/${branch.id}/purchase-orders`, {
+      supplierId: supplierA,
+      lines: [{ productId: product.id, quantity: '2.000', unitCost: '18.2750' }],
+    });
+    expect(order.status).toBe(201);
+    await call('post', `/branches/${branch.id}/purchase-orders/${order.body.data.id}/send`);
+
+    const response = await call('get', `/suppliers/${supplierA}/overview`);
+
+    expect(response.status).toBe(200);
+    const overview = response.body.data;
+    // The earlier test renamed the supplier, so this asserts the record rather than the original name.
+    expect(overview.supplier.name).toBe(`${supplierName} Co`);
+    expect(overview.openOrders.orderCount).toBe(1);
+    expect(overview.openOrders.total).toBe('36.55');
+    expect(overview.openOrders.orders[0]).toMatchObject({ branchName: 'Main', lineCount: 1 });
+    // The current quote is listed, the expired one is not.
+    expect(overview.currentPrices).toHaveLength(1);
+    expect(overview.currentPrices[0]).toMatchObject({
+      productId: product.id,
+      unitCost: '18.2750',
+    });
+  });
+
+  it('keeps another pharmacy out of a supplier overview', async () => {
+    const response = await call('get', `B:/suppliers/${supplierA}/overview`);
+
+    expect(response.status).toBe(404);
   });
 
   it('refuses an empty update and a malformed id', async () => {

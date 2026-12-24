@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { SupplierView, SuppliersService } from './suppliers.service';
+import { SupplierOverviewView, SupplierView, SuppliersService } from './suppliers.service';
 
 /** Suppliers of the pharmacy the request is scoped to. */
 @Controller('suppliers')
@@ -46,6 +46,16 @@ export class SuppliersController {
   ): Promise<{ data: SupplierView }> {
     this.assertId(id);
     return { data: await this.suppliers.get(this.context(request).tenantId, id) };
+  }
+
+  /** The supplier as a buyer sees them: who they are, what is on the way, what they charge now. */
+  @Get(':id/overview')
+  async overview(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+  ): Promise<{ data: SupplierOverviewView }> {
+    this.assertId(id);
+    return { data: await this.suppliers.overview(this.context(request).tenantId, id) };
   }
 
   @Post()

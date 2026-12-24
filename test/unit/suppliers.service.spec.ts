@@ -178,6 +178,78 @@ describe('SuppliersService', () => {
     );
   });
 
+  it('shows one supplier with what is on the way and what they charge now', async () => {
+    const tx = {
+      ...baseTx(),
+      supplier: {
+        ...baseTx().supplier,
+        findFirst: jest.fn().mockResolvedValue(row()),
+      },
+      purchaseOrder: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'order-1',
+            branchId: 'branch-1',
+            status: 'ORDERED',
+            orderedAt: new Date('2026-12-20T09:00:00Z'),
+            expectedAt: null,
+            branch: { name: 'Main' },
+            lines: [
+              { lineTotal: new Prisma.Decimal('100.10') },
+              { lineTotal: new Prisma.Decimal('28.34') },
+            ],
+          },
+        ]),
+      },
+      supplierPriceQuote: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            productId: 'product-1',
+            unitCost: new Prisma.Decimal('19.0000'),
+            quotedOn: new Date('2026-12-24T00:00:00Z'),
+            validUntil: null,
+            product: { name: 'Panadol' },
+          },
+          {
+            productId: 'product-1',
+            unitCost: new Prisma.Decimal('18.0000'),
+            quotedOn: new Date('2026-12-01T00:00:00Z'),
+            validUntil: null,
+            product: { name: 'Panadol' },
+          },
+        ]),
+      },
+    };
+    const { service } = serviceWith(tx as unknown as Record<string, unknown>);
+
+    const overview = await service.overview(TENANT, SUPPLIER);
+
+    expect(overview.supplier.name).toBe('Nile Medical');
+    expect(overview.openOrders.orderCount).toBe(1);
+    expect(overview.openOrders.total).toBe('128.44');
+    expect(overview.openOrders.orders[0]).toMatchObject({
+      branchName: 'Main',
+      lineCount: 2,
+      total: '128.44',
+    });
+    // The newer quote stands; the older one for the same product is history.
+    expect(overview.currentPrices).toEqual([
+      {
+        productId: 'product-1',
+        productName: 'Panadol',
+        unitCost: '19.0000',
+        quotedOn: new Date('2026-12-24T00:00:00Z'),
+        validUntil: null,
+      },
+    ]);
+  });
+
+  it('refuses the overview of a supplier that is not in this pharmacy', async () => {
+    const { service } = serviceWith(baseTx() as unknown as Record<string, unknown>);
+
+    await expect(service.overview(TENANT, SUPPLIER)).rejects.toThrow(NotFoundException);
+  });
+
   it('clears a phone number when asked', async () => {
     const tx = baseTx({
       supplier: {
