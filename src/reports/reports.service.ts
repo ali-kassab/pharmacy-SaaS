@@ -173,10 +173,11 @@ export class ReportsService {
           WHERE tenant_id = ${tenantId}::uuid
           GROUP BY supplier_id
         ), paid AS (
-          SELECT supplier_id, coalesce(sum(amount), 0) AS total
-          FROM supplier_payment
-          WHERE tenant_id = ${tenantId}::uuid
-          GROUP BY supplier_id
+          SELECT p.supplier_id, coalesce(sum(a.amount), 0) AS total
+          FROM supplier_payment_allocation a
+          JOIN supplier_payment p ON p.id = a.payment_id
+          WHERE a.tenant_id = ${tenantId}::uuid
+          GROUP BY p.supplier_id
         ), credited AS (
           SELECT supplier_id, coalesce(sum(amount), 0) AS total
           FROM purchase_credit_note

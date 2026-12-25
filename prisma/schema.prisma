@@ -570,12 +570,13 @@ model PurchaseInvoice {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch              Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  supplier            Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  purchaseOrder       PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  branch              Branch                      @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier            Supplier                    @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  purchaseOrder       PurchaseOrder?              @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
   lines               PurchaseInvoiceLine[]
   supplierPayments    SupplierPayment[]
   purchaseCreditNotes PurchaseCreditNote[]
+  paymentAllocations  SupplierPaymentAllocation[]
 
   // The supplier's own numbering, unique inside the pharmacy and the supplier.
   @@unique([supplierId, invoiceNumber])
@@ -610,8 +611,9 @@ model PurchaseInvoiceLine {
 /// suppliers, and inventing a closed set would be a business rule the owner never made.
 ///
 /// A payment is a money record, so the application role may not delete it. Correcting one is another record,
-/// the same rule sales and invoices carry. One payment covers one invoice here; splitting a payment across
-/// several invoices is a later table, not a column.
+/// the same rule sales and invoices carry. What the payment settled is a SupplierPaymentAllocation, so a payment
+/// may be recorded and left unallocated; the purchaseInvoiceId below is the invoice named when the payment was
+/// recorded, kept so the entry reads as it was written, and the invoice view reads the allocations instead.
 model SupplierPayment {
   id                String   @id @default(uuid(7)) @db.Uuid
   tenantId          String   @map("tenant_id") @db.Uuid
@@ -626,8 +628,9 @@ model SupplierPayment {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  supplier Supplier         @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  invoice  PurchaseInvoice? @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier    Supplier                    @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  invoice     PurchaseInvoice?            @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  allocations SupplierPaymentAllocation[]
 
   @@unique([id, tenantId])
   @@index([tenantId, supplierId, paidOn])
@@ -666,4 +669,33 @@ model PurchaseCreditNote {
   @@index([tenantId, purchaseInvoiceId, issuedOn])
   @@index([tenantId, issuedOn])
   @@map("purchase_credit_note")
+}
+
+/// What a payment settled: one payment to one invoice, for an amount.
+///
+/// A payment is the money moving and an allocation is what it settled, two facts with different lifetimes. A
+/// payment can settle several invoices and an invoice can be settled by several payments, so the amount lives
+/// here rather than on the payment. The sum of a payment's allocations may never exceed the payment, which the
+/// service enforces while holding the payment row; the database enforces that each allocation is above zero.
+///
+/// An allocation is a money record too: the application role may insert and read but neither update nor remove,
+/// so a wrong allocation is corrected by another allocation, the same rule sales, invoices, payments and credit
+/// notes carry. A payment with no allocation is a normal state, not an error: money leaves the pharmacy before
+/// the paperwork arrives.
+model SupplierPaymentAllocation {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  paymentId         String   @map("payment_id") @db.Uuid
+  purchaseInvoiceId String   @map("purchase_invoice_id") @db.Uuid
+  amount            Decimal  @db.Decimal(14, 2)
+  createdBy         String?  @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  payment SupplierPayment @relation(fields: [paymentId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  invoice PurchaseInvoice @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@unique([id, tenantId])
+  @@index([tenantId, paymentId])
+  @@index([tenantId, purchaseInvoiceId])
+  @@map("supplier_payment_allocation")
 }

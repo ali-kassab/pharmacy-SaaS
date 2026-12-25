@@ -3819,3 +3819,111 @@ entry. No migration, no dependency, no change to any existing reading.
 settled, so one payment can settle several invoices and the two readings above agree. It changes how a payment is
 recorded, so it is the one purchasing task left that needs his word on the shape before it is built, and the
 question is written down here rather than answered by me.
+
+## Cycle 48: 25 December 2026, 05:15-05:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-048, the allocation: what a payment settled
+
+**Why this task.** Cycle 45 gave a payment an invoice column, which meant one payment settled exactly one invoice and
+the invoice view trusted that column. Cycle 47 then showed the cost: the invoice view floored each invoice at zero
+while the supplier reading floored the supplier, so the same money gave two answers. A payment is the money moving
+and an allocation is what it settled, two facts with different lifetimes, so the amount had to move to its own row.
+
+**Scope completed:** the `supplier_payment_allocation` table and its migration, `POST /supplier-payments/:id/allocations`,
+`GET /supplier-payments/:id/allocations`, and the readings that now depend on it.
+
+A payment is recorded on its own, against the supplier and the day the money left. It does not need an invoice to
+exist. An allocation joins one payment to one invoice for an amount: one payment allocates to many invoices, one
+invoice receives many allocations, and the sum of allocations against a payment may never exceed the payment. That
+cap is enforced while holding the payment row (`SELECT ... FOR UPDATE` inside the transaction), so two allocations
+sent at once cannot both pass the check and overshoot; the database refuses an allocation of zero or less.
+
+A payment may stay unallocated for as long as the pharmacy likes, and that is a normal state, not an error: money
+goes out before the paperwork arrives, and a system that refuses to record it until it is matched is a system the
+pharmacist stops using. The payment view now reports `allocatedTotal` and `unallocated`, so the waiting money is
+visible rather than inferred, and nothing in the schema or the API requires an allocation to exist.
+
+The invoice view reads the allocations, not the payment's own invoice column, and the supplier reading sums the same
+way, so the disagreement cycle 47 wrote down is gone: an overpaid invoice and an underpaid one now give one answer
+on both screens. A payment recorded with an invoice still settles it in the same transaction, which keeps the
+one-invoice entry as short as it was.
+
+The migration also carries the payments already recorded: every payment that named an invoice becomes one
+allocation for its full amount, which is the only allocation it could have had. The application role may insert and
+read an allocation but neither update nor delete it, so a wrong allocation is corrected by another allocation.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: `SupplierPaymentAllocation`, with back-relations on `SupplierPayment` and
+  `PurchaseInvoice`, and the payment's own comment corrected.
+- `prisma/migrations/20261225031605_supplier_payment_allocation/migration.sql`: table, indexes, composite foreign
+  keys, amount check, the backfill from the payments already recorded, RLS policy and the grant reduction.
+- `src/supplier-payments/supplier-payment-allocations.dto.ts`: the allocation request.
+- `src/supplier-payments/supplier-payments.service.ts`: `allocate`, `listAllocations`, `allocatedTotal` and
+  `unallocated` on the payment view, and the allocation written with a payment that names its invoice.
+- `src/supplier-payments/supplier-payments.controller.ts`: the two endpoints.
+- `src/purchase-invoices/purchase-invoices.service.ts`: `paidTotal` read from the allocations.
+- `src/reports/reports.service.ts`: the payables reading sums allocations.
+- `test/unit/supplier-payments.service.spec.ts`, `test/unit/purchase-invoices.service.spec.ts`: 7 new tests and the
+  doubles the new reads need.
+- `test/integration/supplier-payment-allocations-module.spec.ts`: 12 tests.
+- `test/integration/reports-payables.spec.ts`: the overpayment test rewritten for the rule that unallocated money
+  settles nothing until it is allocated.
+- `test/integration/purchase-credit-notes-module.spec.ts`, `test/integration/supplier-payment.spec.ts`,
+  `test/integration/supplier-payments-module.spec.ts`: allocation rows removed before payments in cleanup.
+- `docs/data-model.md`: the `SupplierPaymentAllocation` row, and the payment row corrected.
+
+**Acceptance evidence:**
+
+| Check                                                      | Result                                                                |
+| ---------------------------------------------------------- | --------------------------------------------------------------------- |
+| A payment can be recorded with no invoice                  | `201`, `allocatedTotal` `0.00`, `unallocated` `250.00`                |
+| Nothing is settled until it is allocated                   | Both invoices still `0.00` paid, `200.00` and `100.00` outstanding    |
+| One payment settles two invoices                           | `200.00` then `50.00`, each invoice showing its own share             |
+| Allocations cannot exceed the payment                      | `409` "A payment of 250.00 has 0.00 left to allocate"                 |
+| An allocation cannot settle another supplier's invoice     | `409` "The purchase invoice belongs to another supplier"              |
+| An allocation of nothing, or with no invoice, is refused   | `400` from validation, and the database check behind the amount       |
+| The invoice reads the allocation, not the payment          | `200.00` paid and `0.00` outstanding after the allocation             |
+| An invoice may be settled past its total, never below zero | `125.00` paid on a `100.00` invoice, `0.00` outstanding               |
+| Unallocated money settles nothing in the supplier reading  | `0.00` paid and `75.00` owed, then `100.00` and `0.00` once allocated |
+| Another pharmacy cannot read or add an allocation          | `404` on both                                                         |
+| Allocations reach the audit log                            | Three `supplier_payment.allocated` entries with invoice and amount    |
+| The application role cannot update or delete an allocation | `permission denied` on both                                           |
+| Checks green                                               | See below                                                             |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 335 tests passed |
+| `npm run test:integration` | 30 suites, 285 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, one model and its two back-relations, one DTO, two endpoints and their
+service methods, two readings changed to a single source, five test files added or corrected, two documentation
+sentences corrected, and this entry. No dependency added.
+
+**Blockers / risks:**
+
+1. **The backfill has not been exercised on real rows.** The local database held no payments when the migration ran,
+   so the `INSERT ... SELECT` produced nothing there. It is a plain copy of every payment that names an invoice, and
+   it runs in the same statement batch as the table's creation, but a database with history will be the first real
+   test of it.
+2. **The payment's own invoice column stays.** It is written when a payment names an invoice and it is what the
+   payment list displays; the readings no longer trust it. Two records of the same intent is a small debt, and
+   dropping the column would break the one-invoice entry that callers already use.
+3. **An invoice can still be allocated beyond its total.** That is deliberate: the only cap named was the payment,
+   and overpaying against an invoice is a real thing. The invoice view floors at zero rather than showing a negative.
+4. **The cap is guarded by a row lock, and no test sends two allocations at once.** The lock is the mechanism; a
+   concurrency test would need two connections racing on purpose.
+5. **The credit note reversal gap from cycle 46 is unchanged**, and the batch question from cycle 29 is still open
+   with the owner, so receiving still waits.
+6. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-049, what was bought: a purchase register over a window, per supplier and product, so the money
+recorded in cycles 44 to 48 can be read as buying rather than only as debt. It needs no decision from the owner.

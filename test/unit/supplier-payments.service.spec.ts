@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../src/audit/audit.service';
 import { SupplierPaymentsService } from '../../src/supplier-payments/supplier-payments.service';
@@ -14,6 +14,13 @@ interface Tx {
   supplier: { findFirst: jest.Mock };
   purchaseInvoice: { findFirst: jest.Mock };
   supplierPayment: { create: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
+  supplierPaymentAllocation: {
+    create: jest.Mock;
+    findMany: jest.Mock;
+    aggregate: jest.Mock;
+    groupBy: jest.Mock;
+  };
+  $queryRaw: jest.Mock;
 }
 
 function serviceWith(tx: Tx): {
@@ -47,6 +54,18 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function allocationRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: '14141414-1414-7414-8414-141414141414',
+    paymentId: PAYMENT,
+    purchaseInvoiceId: INVOICE,
+    amount: new Prisma.Decimal('100.00'),
+    createdAt: new Date('2026-12-24T21:05:00Z'),
+    invoice: { invoiceNumber: 'INV-1042' },
+    ...overrides,
+  };
+}
+
 function baseTx(overrides: Partial<Tx> = {}): Tx {
   return {
     supplier: { findFirst: jest.fn().mockResolvedValue({ id: SUPPLIER, name: 'Nile Medical' }) },
@@ -60,6 +79,13 @@ function baseTx(overrides: Partial<Tx> = {}): Tx {
       findFirst: jest.fn().mockResolvedValue(row()),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    supplierPaymentAllocation: {
+      create: jest.fn().mockResolvedValue(allocationRow()),
+      findMany: jest.fn().mockResolvedValue([]),
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: PAYMENT }]),
     ...overrides,
   };
 }
@@ -206,5 +232,170 @@ describe('SupplierPaymentsService', () => {
 
     await expect(service.create(TENANT, USER, body)).rejects.toBeInstanceOf(ConflictException);
     expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  describe('allocations', () => {
+    const invoice = {
+      id: INVOICE,
+      supplierId: SUPPLIER,
+      invoiceNumber: 'INV-1042',
+    };
+
+    function allocateTx(overrides: Partial<Tx> = {}): Tx {
+      return baseTx({
+        purchaseInvoice: { findFirst: jest.fn().mockResolvedValue(invoice) },
+        ...overrides,
+      });
+    }
+
+    it('settles an invoice with an unallocated payment and audits it', async () => {
+      const tx = allocateTx();
+      const { service, audit } = serviceWith(tx);
+
+      const created = await service.allocate(TENANT, USER, PAYMENT, {
+        purchaseInvoiceId: INVOICE,
+        amount: '100.00',
+      });
+
+      expect(created).toMatchObject({
+        paymentId: PAYMENT,
+        purchaseInvoiceId: INVOICE,
+        invoiceNumber: 'INV-1042',
+        amount: '100.00',
+      });
+      expect(tx.supplierPaymentAllocation.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tenantId: TENANT,
+            paymentId: PAYMENT,
+            purchaseInvoiceId: INVOICE,
+            amount: new Prisma.Decimal('100.00'),
+          }),
+        }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'supplier_payment.allocated',
+          entityId: PAYMENT,
+          metadata: {
+            supplierName: 'Nile Medical',
+            invoiceNumber: 'INV-1042',
+            amount: '100.00',
+            paymentAmount: '228.44',
+          },
+        }),
+        tx,
+      );
+    });
+
+    it('refuses an allocation larger than what is left of the payment', async () => {
+      const tx = allocateTx({
+        supplierPaymentAllocation: {
+          create: jest.fn(),
+          findMany: jest.fn(),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { amount: new Prisma.Decimal('200.00') } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.allocate(TENANT, USER, PAYMENT, {
+          purchaseInvoiceId: INVOICE,
+          amount: '50.00',
+        }),
+      ).rejects.toThrow('A payment of 228.44 has 28.44 left to allocate');
+      expect(tx.supplierPaymentAllocation.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an invoice that belongs to another supplier', async () => {
+      const tx = allocateTx({
+        purchaseInvoice: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValue({ id: INVOICE, supplierId: 'another', invoiceNumber: 'INV-9' }),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.allocate(TENANT, USER, PAYMENT, {
+          purchaseInvoiceId: INVOICE,
+          amount: '10.00',
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('refuses a payment that is not there', async () => {
+      const tx = allocateTx({
+        supplierPayment: {
+          create: jest.fn(),
+          findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn(),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.allocate(TENANT, USER, PAYMENT, {
+          purchaseInvoiceId: INVOICE,
+          amount: '10.00',
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses an allocation of nothing', async () => {
+      const { service } = serviceWith(allocateTx());
+
+      const refused = service.allocate(TENANT, USER, PAYMENT, {
+        purchaseInvoiceId: INVOICE,
+        amount: '0.00',
+      });
+      await expect(refused).rejects.toBeInstanceOf(BadRequestException);
+      await refused.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({
+          message: ['amount must be greater than zero'],
+        });
+      });
+    });
+
+    it('reads a payment back with what it has settled and what is left', async () => {
+      const tx = baseTx({
+        supplierPaymentAllocation: {
+          create: jest.fn(),
+          findMany: jest.fn(),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { amount: new Prisma.Decimal('200.00') } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const payment = await service.get(TENANT, PAYMENT);
+
+      expect(payment.allocatedTotal).toBe('200.00');
+      expect(payment.unallocated).toBe('28.44');
+    });
+
+    it('lists the invoices a payment settled', async () => {
+      const tx = baseTx({
+        supplierPaymentAllocation: {
+          create: jest.fn(),
+          findMany: jest.fn().mockResolvedValue([allocationRow()]),
+          aggregate: jest.fn(),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const rows = await service.listAllocations(TENANT, PAYMENT);
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ invoiceNumber: 'INV-1042', amount: '100.00' });
+    });
   });
 });

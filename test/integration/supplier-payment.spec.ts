@@ -68,6 +68,7 @@ describe('supplier payments (integration)', () => {
 
   afterAll(async () => {
     const tenants = { in: [tenantA, tenantB] };
+    await owner.supplierPaymentAllocation.deleteMany({ where: { tenantId: tenants } });
     await owner.supplierPayment.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoiceLine.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoice.deleteMany({ where: { tenantId: tenants } });

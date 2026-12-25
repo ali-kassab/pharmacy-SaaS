@@ -80,6 +80,7 @@ describe('purchase credit notes module (integration)', () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseCreditNote.deleteMany({ where: { tenantId: tenants } });
+    await owner.supplierPaymentAllocation.deleteMany({ where: { tenantId: tenants } });
     await owner.supplierPayment.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoiceLine.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoice.deleteMany({ where: { tenantId: tenants } });

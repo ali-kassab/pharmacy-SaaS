@@ -85,6 +85,7 @@ describe('supplier payables report (integration)', () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseCreditNote.deleteMany({ where: { tenantId: tenants } });
+    await owner.supplierPaymentAllocation.deleteMany({ where: { tenantId: tenants } });
     await owner.supplierPayment.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoiceLine.deleteMany({ where: { tenantId: tenants } });
     await owner.purchaseInvoice.deleteMany({ where: { tenantId: tenants } });
@@ -118,6 +119,7 @@ describe('supplier payables report (integration)', () => {
 
   let invoiceA1: string;
   let invoiceA2: string;
+  let invoiceB1: string;
 
   it('records the invoices, the payment and the credit to be added up', async () => {
     const first = await post('/purchase-invoices', {
@@ -148,6 +150,7 @@ describe('supplier payables report (integration)', () => {
       lines: [{ productId: productA, quantity: '3.000', unitCost: '25.0000' }],
     });
     expect(third.status).toBe(201);
+    invoiceB1 = third.body.data.id;
 
     const payment = await post('/supplier-payments', {
       supplierId: supplierA,
@@ -224,7 +227,7 @@ describe('supplier payables report (integration)', () => {
     expect(response.body.data).toEqual([]);
   });
 
-  it('never shows a negative debt when a supplier has been overpaid', async () => {
+  it('counts money that has not been allocated to an invoice as settling nothing', async () => {
     const overpay = await post('/supplier-payments', {
       supplierId: supplierB,
       purchaseInvoiceId: invoiceA2,
@@ -242,8 +245,24 @@ describe('supplier payables report (integration)', () => {
     });
     expect(extra.status).toBe(201);
 
-    const response = await call(`/reports/payables?supplierId=${supplierB}`);
-    expect(response.body.data[0]).toMatchObject({
+    // The money has left, but nothing says what it settled, so the supplier still owes what the invoice says.
+    const unallocated = await call(`/reports/payables?supplierId=${supplierB}`);
+    expect(unallocated.body.data[0]).toMatchObject({
+      billed: '75.00',
+      paid: '0.00',
+      outstanding: '75.00',
+    });
+
+    const allocation = await request(app.getHttpServer())
+      .post(`/supplier-payments/${extra.body.data.id}/allocations`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ purchaseInvoiceId: invoiceB1, amount: '100.00' });
+    expect(allocation.status).toBe(201);
+
+    // Allocated in full, and the debt stops at zero rather than turning negative.
+    const settled = await call(`/reports/payables?supplierId=${supplierB}`);
+    expect(settled.body.data[0]).toMatchObject({
       billed: '75.00',
       paid: '100.00',
       outstanding: '0.00',

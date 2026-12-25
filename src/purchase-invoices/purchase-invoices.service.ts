@@ -371,7 +371,9 @@ export class PurchaseInvoicesService {
       throw new NotFoundException('Purchase invoice not found');
     }
 
-    const paid = await tx.supplierPayment.aggregate({
+    // What was paid is read from the allocations, not from the payment's own invoice column: a payment is the
+    // money moving and an allocation is what it settled, so only the allocation knows what this invoice received.
+    const paid = await tx.supplierPaymentAllocation.aggregate({
       where: { tenantId, purchaseInvoiceId: invoiceId },
       _sum: { amount: true },
     });

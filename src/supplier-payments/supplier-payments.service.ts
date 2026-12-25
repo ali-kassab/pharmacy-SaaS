@@ -9,6 +9,7 @@ import { AuditService } from '../audit/audit.service';
 import { DISPLAY_TIME_ZONE, parseDateWindow, parseLimit } from '../common/date-window';
 import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseCreatePaymentAllocation } from './supplier-payment-allocations.dto';
 import { parseCreateSupplierPayment } from './supplier-payments.dto';
 
 export interface SupplierPaymentView {
@@ -22,6 +23,19 @@ export interface SupplierPaymentView {
   method: string;
   reference: string | null;
   note: string | null;
+  createdAt: Date;
+  /** What this payment has settled so far, across every invoice it has been allocated to. */
+  allocatedTotal: string;
+  /** What is still unallocated. A payment waiting for its paperwork sits here, and that is a normal state. */
+  unallocated: string;
+}
+
+export interface SupplierPaymentAllocationView {
+  id: string;
+  paymentId: string;
+  purchaseInvoiceId: string;
+  invoiceNumber: string;
+  amount: string;
   createdAt: Date;
 }
 
@@ -39,6 +53,35 @@ const PAYMENT_FIELDS = {
   invoice: { select: { invoiceNumber: true } },
 } as const;
 
+const ALLOCATION_FIELDS = {
+  id: true,
+  paymentId: true,
+  purchaseInvoiceId: true,
+  amount: true,
+  createdAt: true,
+  invoice: { select: { invoiceNumber: true } },
+} as const;
+
+type AllocationRow = {
+  id: string;
+  paymentId: string;
+  purchaseInvoiceId: string;
+  amount: Prisma.Decimal;
+  createdAt: Date;
+  invoice: { invoiceNumber: string };
+};
+
+function toAllocationView(row: AllocationRow): SupplierPaymentAllocationView {
+  return {
+    id: row.id,
+    paymentId: row.paymentId,
+    purchaseInvoiceId: row.purchaseInvoiceId,
+    invoiceNumber: row.invoice.invoiceNumber,
+    amount: row.amount.toFixed(2),
+    createdAt: row.createdAt,
+  };
+}
+
 type PaymentRow = {
   id: string;
   supplierId: string;
@@ -53,7 +96,7 @@ type PaymentRow = {
   invoice: { invoiceNumber: string } | null;
 };
 
-function toView(row: PaymentRow): SupplierPaymentView {
+function toView(row: PaymentRow, allocated: Prisma.Decimal): SupplierPaymentView {
   return {
     id: row.id,
     supplierId: row.supplierId,
@@ -66,7 +109,26 @@ function toView(row: PaymentRow): SupplierPaymentView {
     reference: row.reference,
     note: row.note,
     createdAt: row.createdAt,
+    allocatedTotal: allocated.toFixed(2),
+    unallocated: Prisma.Decimal.max(row.amount.minus(allocated), new Prisma.Decimal(0)).toFixed(2),
   };
+}
+
+/** The allocation total per payment, for a page of payments, in one query rather than one per payment. */
+async function allocatedByPayment(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  paymentIds: string[],
+): Promise<Map<string, Prisma.Decimal>> {
+  if (paymentIds.length === 0) {
+    return new Map();
+  }
+  const grouped = await tx.supplierPaymentAllocation.groupBy({
+    by: ['paymentId'],
+    where: { tenantId, paymentId: { in: paymentIds } },
+    _sum: { amount: true },
+  });
+  return new Map(grouped.map((row) => [row.paymentId, row._sum.amount ?? new Prisma.Decimal(0)]));
 }
 
 /**
@@ -123,7 +185,13 @@ export class SupplierPaymentsService {
         select: PAYMENT_FIELDS,
       });
 
-      return rows.map(toView);
+      const allocated = await allocatedByPayment(
+        tx,
+        tenantId,
+        rows.map((row) => row.id),
+      );
+
+      return rows.map((row) => toView(row, allocated.get(row.id) ?? new Prisma.Decimal(0)));
     });
   }
 
@@ -136,7 +204,127 @@ export class SupplierPaymentsService {
       if (!row) {
         throw new NotFoundException('Supplier payment not found');
       }
-      return toView(row);
+      const allocated = await tx.supplierPaymentAllocation.aggregate({
+        where: { tenantId, paymentId },
+        _sum: { amount: true },
+      });
+      return toView(row, allocated._sum.amount ?? new Prisma.Decimal(0));
+    });
+  }
+
+  /** The invoices a payment settled, oldest allocation first. */
+  async listAllocations(
+    tenantId: string,
+    paymentId: string,
+  ): Promise<SupplierPaymentAllocationView[]> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const payment = await tx.supplierPayment.findFirst({
+        where: { id: paymentId, tenantId },
+        select: { id: true },
+      });
+      if (!payment) {
+        throw new NotFoundException('Supplier payment not found');
+      }
+      const rows = await tx.supplierPaymentAllocation.findMany({
+        where: { tenantId, paymentId },
+        orderBy: { createdAt: 'asc' },
+        select: ALLOCATION_FIELDS,
+      });
+      return rows.map(toAllocationView);
+    });
+  }
+
+  /**
+   * Settle an invoice with a payment.
+   *
+   * A payment may stay unallocated as long as the pharmacy likes, so this is a separate act from recording one.
+   * The sum of a payment's allocations may never exceed the payment: the payment row is held for the length of
+   * the transaction, so two allocations sent at once cannot both pass the check and overshoot.
+   */
+  async allocate(
+    tenantId: string,
+    actorUserId: string,
+    paymentId: string,
+    body: unknown,
+  ): Promise<SupplierPaymentAllocationView> {
+    const input = parseCreatePaymentAllocation(body);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM supplier_payment
+        WHERE id = ${paymentId}::uuid AND tenant_id = ${tenantId}::uuid
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        throw new NotFoundException('Supplier payment not found');
+      }
+
+      const payment = await tx.supplierPayment.findFirst({
+        where: { id: paymentId, tenantId },
+        select: {
+          id: true,
+          supplierId: true,
+          amount: true,
+          supplier: { select: { name: true } },
+        },
+      });
+      if (!payment) {
+        throw new NotFoundException('Supplier payment not found');
+      }
+
+      const invoice = await tx.purchaseInvoice.findFirst({
+        where: { id: input.purchaseInvoiceId, tenantId },
+        select: { id: true, supplierId: true, invoiceNumber: true },
+      });
+      if (!invoice) {
+        throw new NotFoundException('Purchase invoice not found');
+      }
+      if (invoice.supplierId !== payment.supplierId) {
+        throw new ConflictException('The purchase invoice belongs to another supplier');
+      }
+
+      const already = await tx.supplierPaymentAllocation.aggregate({
+        where: { tenantId, paymentId },
+        _sum: { amount: true },
+      });
+      const allocated = already._sum.amount ?? new Prisma.Decimal(0);
+      const amount = new Prisma.Decimal(input.amount);
+      const remaining = payment.amount.minus(allocated);
+      if (amount.greaterThan(remaining)) {
+        throw new ConflictException(
+          `A payment of ${payment.amount.toFixed(2)} has ${remaining.toFixed(2)} left to allocate`,
+        );
+      }
+
+      const row = await tx.supplierPaymentAllocation.create({
+        data: {
+          tenantId,
+          paymentId,
+          purchaseInvoiceId: invoice.id,
+          amount,
+          createdBy: actorUserId,
+        },
+        select: ALLOCATION_FIELDS,
+      });
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          action: 'supplier_payment.allocated',
+          entityType: 'supplier_payment',
+          entityId: paymentId,
+          metadata: {
+            supplierName: payment.supplier.name,
+            invoiceNumber: invoice.invoiceNumber,
+            amount: amount.toFixed(2),
+            paymentAmount: payment.amount.toFixed(2),
+          },
+        },
+        tx,
+      );
+
+      return toAllocationView(row);
     });
   }
 
@@ -182,6 +370,22 @@ export class SupplierPaymentsService {
         select: PAYMENT_FIELDS,
       });
 
+      // A payment that names its invoice settles it in the same breath: that is the one-invoice case, still the
+      // common one, and it is an allocation like any other so the invoice view has a single source to read.
+      let allocated = new Prisma.Decimal(0);
+      if (input.purchaseInvoiceId !== undefined) {
+        await tx.supplierPaymentAllocation.create({
+          data: {
+            tenantId,
+            paymentId: row.id,
+            purchaseInvoiceId: input.purchaseInvoiceId,
+            amount: row.amount,
+            createdBy: actorUserId,
+          },
+        });
+        allocated = row.amount;
+      }
+
       await this.audit.record(
         {
           tenantId,
@@ -199,7 +403,7 @@ export class SupplierPaymentsService {
         tx,
       );
 
-      return toView(row);
+      return toView(row, allocated);
     });
   }
 }
