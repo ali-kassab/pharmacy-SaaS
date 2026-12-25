@@ -4,7 +4,7 @@ import { DISPLAY_TIME_ZONE } from '../common/date-window';
 import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseBatchesQuery } from './batches-query.dto';
-import { parseMovementsQuery } from './stock-query.dto';
+import { parseLedgerQuery, parseMovementsQuery } from './stock-query.dto';
 import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
 
 export interface BatchView {
@@ -15,6 +15,31 @@ export interface BatchView {
   expiryDate: string | null;
   quantity: string;
   expired: boolean;
+}
+
+export interface StockLedgerEntryView {
+  id: string;
+  createdAt: Date;
+  reason: string;
+  quantityDelta: string;
+  /** What the shelf held after this movement, inside the window. */
+  quantityAfter: string;
+  referenceType: string | null;
+  referenceId: string | null;
+}
+
+export interface StockLedgerView {
+  productId: string;
+  productName: string;
+  unit: string;
+  from: Date | null;
+  until: Date | null;
+  openingQuantity: string;
+  closingQuantity: string;
+  /** What the shelf holds now, so the ledger can be checked against it. */
+  onHand: string;
+  truncated: boolean;
+  entries: StockLedgerEntryView[];
 }
 
 export interface MovementView {
@@ -411,5 +436,108 @@ export class StockService {
       throw new NotFoundException('Product not found');
     }
     return product;
+  }
+
+  /**
+   * One product's ledger at one branch: every movement in date order with the quantity after it, and what the shelf
+   * held when the window opened and when it closed.
+   *
+   * The movement list answers "what happened"; this answers "why does the shelf hold this much", which is the
+   * question asked when a count does not match. The opening figure is the sum of everything before the window, so a
+   * short window still balances, and the closing figure is computed from the sums rather than from the page, so a
+   * long ledger stays right even when the entries are truncated.
+   */
+  async ledger(tenantId: string, branchId: string, query: unknown): Promise<StockLedgerView> {
+    const { from, until, limit, productId } = parseLedgerQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+      const product = await this.assertProduct(tx, tenantId, productId);
+
+      // With no window there is nothing before it, so the ledger starts at zero rather than at the sum of the
+      // movements it is about to list.
+      let openingQuantity = new Prisma.Decimal(0);
+      if (from) {
+        const opening = await tx.stockMovement.aggregate({
+          where: { tenantId, branchId, productId, createdAt: { lt: from } },
+          _sum: { quantityDelta: true },
+        });
+        openingQuantity = opening._sum.quantityDelta ?? new Prisma.Decimal(0);
+      }
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const windowed = await tx.stockMovement.aggregate({
+        where: {
+          tenantId,
+          branchId,
+          productId,
+          ...(from || until ? { createdAt } : {}),
+        },
+        _sum: { quantityDelta: true },
+      });
+      const closingQuantity = openingQuantity.plus(
+        windowed._sum.quantityDelta ?? new Prisma.Decimal(0),
+      );
+
+      const rows = await tx.stockMovement.findMany({
+        where: {
+          tenantId,
+          branchId,
+          productId,
+          ...(from || until ? { createdAt } : {}),
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: limit + 1,
+        select: {
+          id: true,
+          quantityDelta: true,
+          reason: true,
+          referenceType: true,
+          referenceId: true,
+          createdAt: true,
+        },
+      });
+      const truncated = rows.length > limit;
+      const page = truncated ? rows.slice(0, limit) : rows;
+
+      const onHand = await tx.stockItem.findUnique({
+        where: { branchId_productId: { branchId, productId } },
+        select: { quantity: true },
+      });
+
+      let running = openingQuantity;
+      const entries = page.map((row) => {
+        running = running.plus(row.quantityDelta);
+        return {
+          id: row.id,
+          createdAt: row.createdAt,
+          reason: row.reason,
+          quantityDelta: row.quantityDelta.toFixed(3),
+          quantityAfter: running.toFixed(3),
+          referenceType: row.referenceType,
+          referenceId: row.referenceId,
+        };
+      });
+
+      return {
+        productId: product.id,
+        productName: product.name,
+        unit: product.unit,
+        from: from ?? null,
+        until: until ?? null,
+        openingQuantity: openingQuantity.toFixed(3),
+        closingQuantity: closingQuantity.toFixed(3),
+        onHand: (onHand?.quantity ?? new Prisma.Decimal(0)).toFixed(3),
+        truncated,
+        entries,
+      };
+    });
   }
 }

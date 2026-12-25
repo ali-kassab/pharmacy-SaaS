@@ -4299,3 +4299,74 @@ test files added or extended, one documentation sentence corrected, this entry. 
 what caused it, which is the reading that explains why the shelf holds what it holds. It reads what is already
 recorded, needs no decision from the owner, and it is the last reading in inventory that the batch answer does not
 block.
+
+## Cycle 54: 25 December 2026, 20:06-20:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-053, the stock ledger
+
+**Why this task.** The movement list of cycle 32 says what happened; it does not say why the shelf holds what it
+holds. When a count does not match, the question is not "which movements exist" but "which of them explain the
+difference", and that needs the movements in order with the quantity after each and the figure the window opened at.
+
+**Scope completed:** `GET /branches/:branchId/stock/ledger?productId=...`, one product's ledger at one branch.
+
+The entries come in date order with the quantity after each, and the reading carries the quantity the shelf held when
+the window opened, the quantity it held when it closed, and what it holds now, so the ledger can be checked against
+the shelf in one look. The opening figure is the sum of everything before the window, and the closing figure is
+computed from the sums rather than from the page, so a long ledger stays right even when the entries are truncated;
+`truncated` says when they are. The product is required: a ledger of every product at once is the movement list,
+which already exists.
+
+**Files changed:**
+
+- `src/stock/stock-query.dto.ts`: `parseLedgerQuery`, with the product required and a larger page than the list.
+- `src/stock/stock.service.ts`: `StockLedgerView`, `StockLedgerEntryView` and `ledger`.
+- `src/stock/stock.controller.ts`: `GET /ledger`.
+- `test/unit/stock.service.spec.ts`: 5 tests.
+- `test/integration/stock-ledger-module.spec.ts`: 6 tests.
+
+**Acceptance evidence:**
+
+| Check                                                        | Result                                                          |
+| ------------------------------------------------------------ | --------------------------------------------------------------- |
+| Receipts, sales and voids appear in order                    | `RECEIPT`, `SALE`, `RETURN`                                     |
+| The quantity after each movement is right                    | `10.000`, `7.000`, `10.000`                                     |
+| The movement names what caused it                            | `sale` / `sale-1`, then `sale_void` / `sale-1`                  |
+| The closing figure matches the shelf                         | `10.000` closing, `10.000` on hand                              |
+| A window opens at what the shelf held before it              | Opening `5.000`, entries taking it to `12.000` in the unit test |
+| A window with nothing in it returns no entries and no change | Empty entries, opening and closing `0.000`                      |
+| A ledger longer than the page is marked truncated            | `truncated` true, closing still computed from the sums          |
+| A ledger with no product, or another pharmacy's, is refused  | `400` "productId is required", `404`                            |
+| A product that is not in the pharmacy is refused             | `404`                                                           |
+| Checks green                                                 | See below                                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 358 tests passed |
+| `npm run test:integration` | 35 suites, 317 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One query parser, one service method, one endpoint, two test files added or extended,
+this entry. No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The ledger names no batch.** A movement carries the product and, when a receipt created one, the batch; a sale
+   and a void carry none, because a sale never recorded which batch it took. That is the batch question from cycle
+   29 again, and it is why the ledger explains quantities rather than lots.
+2. **The running quantity is computed in the service, not the database.** For a single product it is cheap and it
+   keeps the closing figure exact; a ledger over every product would not be, which is why the product is required.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-054, what is running low: the products at a branch whose shelf is at or below a threshold the caller
+names, which is the reading a buyer works from. The threshold is a query parameter rather than a stored column,
+because a reorder level per product is a business rule the owner has not set and this cycle will not invent one.

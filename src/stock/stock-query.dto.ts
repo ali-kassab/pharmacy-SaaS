@@ -42,3 +42,36 @@ export function parseMovementsQuery(input: unknown): MovementsQuery {
 
   return productId === undefined ? { ...window, limit } : { ...window, limit, productId };
 }
+
+export interface LedgerQuery extends DateWindow {
+  productId: string;
+  limit: number;
+}
+
+/**
+ * Reads the query of a stock ledger: one product, an optional window and a page size.
+ *
+ * The product is required here, unlike the movement list: a ledger is the story of one shelf, and a ledger of every
+ * product at once is the movement list.
+ */
+export function parseLedgerQuery(input: unknown): LedgerQuery {
+  const query = asQuery(input);
+  const window = parseDateWindow(query);
+  const problems: string[] = [];
+
+  const limit = parseLimit(query.limit, 500, 2000, problems);
+
+  const rawProduct = query.productId;
+  const text = typeof rawProduct === 'string' ? rawProduct.trim() : '';
+  if (text === '') {
+    problems.push('productId is required');
+  } else if (!UUID_PATTERN.test(text)) {
+    problems.push('productId must be a UUID');
+  }
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  return { ...window, limit, productId: text };
+}

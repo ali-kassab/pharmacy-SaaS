@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { StockService } from '../../src/stock/stock.service';
 import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
@@ -393,6 +393,153 @@ describe('StockService.transfer', () => {
       const service = serviceWith(tx);
 
       await expect(service.batches(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('ledger', () => {
+    function ledgerTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        stockMovement: {
+          create: jest.fn(),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'movement-1',
+              quantityDelta: new Prisma.Decimal('10.000'),
+              reason: 'RECEIPT',
+              referenceType: null,
+              referenceId: null,
+              createdAt: new Date('2026-12-20T09:00:00Z'),
+            },
+            {
+              id: 'movement-2',
+              quantityDelta: new Prisma.Decimal('-3.000'),
+              reason: 'SALE',
+              referenceType: 'sale',
+              referenceId: 'sale-1',
+              createdAt: new Date('2026-12-21T09:00:00Z'),
+            },
+          ]),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { quantityDelta: new Prisma.Decimal('7.000') } }),
+        },
+        stockItem: {
+          findUnique: jest.fn().mockResolvedValue({ quantity: new Prisma.Decimal('12.000') }),
+        },
+        ...overrides,
+      });
+    }
+
+    it('reads the movements in date order with the quantity after each', async () => {
+      const service = serviceWith(ledgerTx());
+
+      const ledger = await service.ledger(TENANT, BRANCH, { productId: PRODUCT });
+
+      expect(ledger).toMatchObject({
+        productId: PRODUCT,
+        productName: 'Panadol',
+        unit: 'box',
+        openingQuantity: '0.000',
+        closingQuantity: '7.000',
+        onHand: '12.000',
+        truncated: false,
+      });
+      expect(ledger.entries.map((entry) => entry.quantityAfter)).toEqual(['10.000', '7.000']);
+      expect(ledger.entries[1]).toMatchObject({
+        reason: 'SALE',
+        quantityDelta: '-3.000',
+        referenceType: 'sale',
+        referenceId: 'sale-1',
+      });
+    });
+
+    it('carries what happened before the window into the opening quantity', async () => {
+      const tx = ledgerTx({
+        stockMovement: {
+          create: jest.fn(),
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'movement-1',
+              quantityDelta: new Prisma.Decimal('10.000'),
+              reason: 'RECEIPT',
+              referenceType: null,
+              referenceId: null,
+              createdAt: new Date('2026-12-20T09:00:00Z'),
+            },
+            {
+              id: 'movement-2',
+              quantityDelta: new Prisma.Decimal('-3.000'),
+              reason: 'SALE',
+              referenceType: 'sale',
+              referenceId: 'sale-1',
+              createdAt: new Date('2026-12-21T09:00:00Z'),
+            },
+          ]),
+          aggregate: jest
+            .fn()
+            .mockResolvedValueOnce({ _sum: { quantityDelta: new Prisma.Decimal('5.000') } })
+            .mockResolvedValueOnce({ _sum: { quantityDelta: new Prisma.Decimal('7.000') } }),
+        },
+      });
+      const service = serviceWith(tx);
+
+      const ledger = await service.ledger(TENANT, BRANCH, {
+        productId: PRODUCT,
+        from: '2026-12-20',
+        to: '2026-12-31',
+      });
+
+      expect(ledger.openingQuantity).toBe('5.000');
+      expect(ledger.closingQuantity).toBe('12.000');
+      expect(ledger.entries[0].quantityAfter).toBe('15.000');
+      expect(ledger.entries[1].quantityAfter).toBe('12.000');
+    });
+
+    it('marks a ledger longer than the page as truncated but keeps the closing figure', async () => {
+      const many = Array.from({ length: 3 }, (_, index) => ({
+        id: `movement-${index}`,
+        quantityDelta: new Prisma.Decimal('1.000'),
+        reason: 'RECEIPT',
+        referenceType: null,
+        referenceId: null,
+        createdAt: new Date(`2026-12-2${index}T09:00:00Z`),
+      }));
+      const tx = ledgerTx({
+        stockMovement: {
+          create: jest.fn(),
+          findMany: jest.fn().mockResolvedValue(many),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { quantityDelta: new Prisma.Decimal('3.000') } }),
+        },
+      });
+      const service = serviceWith(tx);
+
+      const ledger = await service.ledger(TENANT, BRANCH, { productId: PRODUCT, limit: '2' });
+
+      expect(ledger.truncated).toBe(true);
+      expect(ledger.entries).toHaveLength(2);
+      expect(ledger.closingQuantity).toBe('3.000');
+    });
+
+    it('refuses a ledger with no product', async () => {
+      const service = serviceWith(ledgerTx());
+
+      const refused = service.ledger(TENANT, BRANCH, {});
+      await expect(refused).rejects.toBeInstanceOf(BadRequestException);
+      await refused.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({ message: ['productId is required'] });
+      });
+    });
+
+    it('refuses a product that is not in this pharmacy', async () => {
+      const service = serviceWith(
+        ledgerTx({ product: { findFirst: jest.fn().mockResolvedValue(null) } }),
+      );
+
+      await expect(service.ledger(TENANT, BRANCH, { productId: PRODUCT })).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

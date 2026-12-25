@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { BatchView, MovementView, StockService, StockView } from './stock.service';
+import { BatchView, MovementView, StockLedgerView, StockService, StockView } from './stock.service';
 
 /** Stock at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/stock')
@@ -51,6 +51,16 @@ export class StockController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: MovementView[] }> {
     return { data: await this.stock.movements(this.context(request).tenantId, branchId, query) };
+  }
+
+  /** One product's ledger: why the shelf holds what it holds. */
+  @Get('ledger')
+  async ledger(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: StockLedgerView }> {
+    return { data: await this.stock.ledger(this.context(request).tenantId, branchId, query) };
   }
 
   @Post('receive')
