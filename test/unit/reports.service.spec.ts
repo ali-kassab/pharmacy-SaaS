@@ -420,4 +420,53 @@ describe('ReportsService', () => {
       );
     });
   });
+
+  describe('soldProducts', () => {
+    it('returns the money and the quantity as strings, and the counts as numbers', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        {
+          product_id: 'product-1',
+          product_name: 'Panadol',
+          sale_count: 3,
+          quantity: '7.000000000000',
+          amount: '191.450000000000',
+        },
+      ]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      const rows = await service.soldProducts(TENANT, {});
+
+      expect(rows[0]).toMatchObject({
+        productId: 'product-1',
+        productName: 'Panadol',
+        saleCount: 3,
+        quantity: '7.000',
+        amount: '191.45',
+      });
+    });
+
+    it('covers the last thirty Cairo days by default', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      await service.soldProducts(TENANT, {});
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      const from = values[2] as Date;
+      const until = values[3] as Date;
+      expect((until.getTime() - from.getTime()) / 86400000).toBe(30);
+      expect(from.getUTCHours()).toBe(22);
+    });
+
+    it('uses the window the caller gave', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      await service.soldProducts(TENANT, { from: '2026-12-01', to: '2026-12-31' });
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect((values[2] as Date).toISOString()).toBe('2026-11-30T22:00:00.000Z');
+      expect((values[3] as Date).toISOString()).toBe('2026-12-31T22:00:00.000Z');
+    });
+  });
 });

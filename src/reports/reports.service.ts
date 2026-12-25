@@ -13,6 +13,16 @@ export interface DailyReportView {
   net: string;
 }
 
+export interface SoldProductView {
+  productId: string;
+  productName: string;
+  saleCount: number;
+  quantity: string;
+  amount: string;
+  from: Date;
+  until: Date;
+}
+
 export interface SupplierStatementEntryView {
   date: Date;
   kind: 'invoice' | 'credit_note' | 'payment';
@@ -471,6 +481,59 @@ export class ReportsService {
         closingBalance: balance.toFixed(2),
         entries: lines,
       };
+    });
+  }
+
+  /**
+   * What sold in a window, one row per product.
+   *
+   * The mirror of the purchase register: quantity out of the door and the money it took, largest first. Voided
+   * sales are left out for the reason every other reading leaves them out, a voided sale is a correction and not
+   * revenue, and the window is compared against the instant the sale was created, the same as the daily report, so
+   * a sale at 00:30 Cairo time lands on its own day.
+   */
+  async soldProducts(tenantId: string, query: unknown): Promise<SoldProductView[]> {
+    const parsed = parseDateWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = parsed.from ?? startOfDay(addDays(today, -29), DISPLAY_TIME_ZONE);
+    const until = parsed.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<
+        {
+          product_id: string;
+          product_name: string;
+          sale_count: number;
+          quantity: string;
+          amount: string;
+        }[]
+      >`
+        SELECT p.id AS product_id,
+               p.name AS product_name,
+               count(DISTINCT s.id)::int AS sale_count,
+               coalesce(sum(l.quantity), 0)::text AS quantity,
+               coalesce(sum(l.line_total), 0)::text AS amount
+        FROM sale_line l
+        JOIN sale s ON s.id = l.sale_id
+        JOIN product p ON p.id = l.product_id
+        WHERE l.tenant_id = ${tenantId}::uuid
+          AND s.tenant_id = ${tenantId}::uuid
+          AND s.status = 'COMPLETED'
+          AND s.created_at >= ${from}
+          AND s.created_at < ${until}
+        GROUP BY p.id, p.name
+        ORDER BY sum(l.line_total) DESC, p.name ASC
+      `;
+
+      return rows.map((row) => ({
+        productId: row.product_id,
+        productName: row.product_name,
+        saleCount: Number(row.sale_count),
+        quantity: new Prisma.Decimal(row.quantity).toFixed(3),
+        amount: new Prisma.Decimal(row.amount).toFixed(2),
+        from,
+        until,
+      }));
     });
   }
 }

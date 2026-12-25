@@ -4157,3 +4157,71 @@ entry. No migration, no dependency, no change to an existing reading.
 batch answer. T-051 takes the sales side the same way: what sold in a window, one row per product, quantity and
 money, which is the mirror of the purchase register and the reading a pharmacy actually looks at every week. It
 needs no decision from the owner.
+
+## Cycle 52: 25 December 2026, 14:04-14:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-051, the sales register
+
+**Why this task.** The purchase register of cycle 50 answered what was bought; the sales side had only takings per
+day and per branch. A pharmacy's week is read product by product, which product moved and which did not, and that
+reading needed the sale lines rather than the sale totals. It is the mirror of the purchase register and it needs no
+decision from the owner.
+
+**Scope completed:** `GET /reports/sales-products`, one row per product over a window: the quantity sold, the money
+it took and how many sales it appeared in, largest money first, with the window defaulting to the last thirty Cairo
+days.
+
+Voided sales are left out for the reason every other reading leaves them out: a voided sale is a correction, not
+revenue. The window is compared against the instant the sale was created, the same as the daily report, so a sale at
+00:30 Cairo time lands on its own day rather than the UTC day before.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `SoldProductView` and `soldProducts`.
+- `src/reports/reports.controller.ts`: `GET /reports/sales-products`.
+- `test/unit/reports.service.spec.ts`: 3 tests.
+- `test/integration/reports-sales-products.spec.ts`: 6 tests.
+
+**Acceptance evidence:**
+
+| Check                                            | Result                                                                 |
+| ------------------------------------------------ | ---------------------------------------------------------------------- |
+| Two sales of the same product add into one row   | `5.000` boxes for `136.75` across two sales                            |
+| The product that took the most money comes first | `136.75` before `20.00`                                                |
+| A voided sale stays out of the money             | A `100.00` voided sale of 100 boxes absent from the quantity and money |
+| A window with nothing in it returns nothing      | Empty list for 2020                                                    |
+| No window means the last thirty Cairo days       | Two rows, a window exactly thirty days wide                            |
+| Another pharmacy sees nothing                    | Empty list                                                             |
+| Checks green                                     | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 349 tests passed |
+| `npm run test:integration` | 33 suites, 303 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this
+entry. No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The register reads product lines, so it does not show a sale's discount as such.** A discount taken on a line
+   reduces the line total and therefore the money here, which is the figure the pharmacy wants, but a reading of
+   discounts given is a separate report.
+2. **A sale cannot be voided yet.** The status exists in the database and the readings already honour it, and no
+   endpoint sets it, so a mistake at the counter still has no way out. That is the next task.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-052, voiding a sale: the status the database already carries, the stock put back with a movement
+that names the void, a second void refused, and the audit entry that says who did it. The vocabulary is the
+specification's own, so it needs no decision from the owner, and it closes the last way a counter mistake has no
+record.

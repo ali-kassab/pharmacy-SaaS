@@ -6,6 +6,7 @@ import {
   DailyReportView,
   PurchaseRegisterView,
   ReportsService,
+  SoldProductView,
   SupplierPayablesView,
   SupplierStatementView,
 } from './reports.service';
@@ -70,5 +71,14 @@ export class ReportsController {
     return {
       data: await this.reports.supplierStatement(this.context(request).tenantId, id, query),
     };
+  }
+
+  /** What sold in a window, one row per product, largest first. */
+  @Get('sales-products')
+  async soldProducts(
+    @Req() request: RequestWithTenantContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: SoldProductView[] }> {
+    return { data: await this.reports.soldProducts(this.context(request).tenantId, query) };
   }
 }
