@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE, parseDateWindow } from '../common/date-window';
 import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
+import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 
 export interface DailyReportView {
@@ -10,6 +11,16 @@ export interface DailyReportView {
   gross: string;
   discounts: string;
   net: string;
+}
+
+export interface SupplierPayablesView {
+  supplierId: string;
+  supplierName: string;
+  invoiceCount: number;
+  billed: string;
+  paid: string;
+  credited: string;
+  outstanding: string;
 }
 
 export interface BranchPerformanceView {
@@ -120,6 +131,87 @@ export class ReportsService {
           until,
         }))
         .sort((left, right) => Number(right.net) - Number(left.net));
+    });
+  }
+
+  /**
+   * What each supplier is owed: their invoices, what has been paid and what has been credited, and the rest.
+   *
+   * This is the figure a pharmacy acts on when it pays a supplier, and until now it could only be worked out by
+   * opening three tables. It reads invoices only, so an order that has not been invoiced is not a debt.
+   *
+   * The subtraction happens per supplier rather than per invoice, so a credit or an overpayment left on one
+   * invoice reduces what another invoice of the same supplier owes: the pharmacy pays the supplier, not the
+   * invoice. The figure never goes below zero, and a supplier whose invoices, payments and credits all come to
+   * nothing is left out rather than listed at zero.
+   */
+  async payables(tenantId: string, query: unknown): Promise<SupplierPayablesView[]> {
+    const raw = (typeof query === 'object' && query !== null ? query : {}) as Record<
+      string,
+      unknown
+    >;
+    const supplierId = typeof raw.supplierId === 'string' ? raw.supplierId.trim() : '';
+    if (supplierId !== '' && !isUuid(supplierId)) {
+      throw new BadRequestException(['supplierId must be a UUID']);
+    }
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<
+        {
+          supplier_id: string;
+          supplier_name: string;
+          invoice_count: number;
+          billed: string;
+          paid: string;
+          credited: string;
+          outstanding: string;
+        }[]
+      >`
+        WITH billed AS (
+          SELECT supplier_id, count(*)::int AS invoice_count, coalesce(sum(total), 0) AS total
+          FROM purchase_invoice
+          WHERE tenant_id = ${tenantId}::uuid
+          GROUP BY supplier_id
+        ), paid AS (
+          SELECT supplier_id, coalesce(sum(amount), 0) AS total
+          FROM supplier_payment
+          WHERE tenant_id = ${tenantId}::uuid
+          GROUP BY supplier_id
+        ), credited AS (
+          SELECT supplier_id, coalesce(sum(amount), 0) AS total
+          FROM purchase_credit_note
+          WHERE tenant_id = ${tenantId}::uuid
+          GROUP BY supplier_id
+        )
+        SELECT s.id AS supplier_id,
+               s.name AS supplier_name,
+               coalesce(b.invoice_count, 0)::int AS invoice_count,
+               coalesce(b.total, 0)::text AS billed,
+               coalesce(p.total, 0)::text AS paid,
+               coalesce(c.total, 0)::text AS credited,
+               greatest(coalesce(b.total, 0) - coalesce(p.total, 0) - coalesce(c.total, 0), 0)::text
+                 AS outstanding
+        FROM supplier s
+        LEFT JOIN billed b ON b.supplier_id = s.id
+        LEFT JOIN paid p ON p.supplier_id = s.id
+        LEFT JOIN credited c ON c.supplier_id = s.id
+        WHERE s.tenant_id = ${tenantId}::uuid
+          AND (${supplierId === '' ? null : supplierId}::uuid IS NULL
+               OR s.id = ${supplierId === '' ? null : supplierId}::uuid)
+          AND (b.supplier_id IS NOT NULL OR p.supplier_id IS NOT NULL OR c.supplier_id IS NOT NULL)
+        ORDER BY greatest(coalesce(b.total, 0) - coalesce(p.total, 0) - coalesce(c.total, 0), 0) DESC,
+                 s.name ASC
+      `;
+
+      return rows.map((row) => ({
+        supplierId: row.supplier_id,
+        supplierName: row.supplier_name,
+        invoiceCount: Number(row.invoice_count),
+        billed: new Prisma.Decimal(row.billed).toFixed(2),
+        paid: new Prisma.Decimal(row.paid).toFixed(2),
+        credited: new Prisma.Decimal(row.credited).toFixed(2),
+        outstanding: new Prisma.Decimal(row.outstanding).toFixed(2),
+      }));
     });
   }
 }

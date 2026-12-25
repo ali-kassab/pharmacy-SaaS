@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ReportsService } from '../../src/reports/reports.service';
 import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
@@ -150,6 +151,62 @@ describe('ReportsService', () => {
       const service = serviceWith(dailyTx(jest.fn().mockResolvedValue([])));
 
       expect(await service.dailySales(TENANT, {})).toEqual([]);
+    });
+  });
+
+  describe('payables', () => {
+    it('returns the money as strings and the count as a number', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        {
+          supplier_id: 'supplier-1',
+          supplier_name: 'Nile',
+          invoice_count: 2,
+          billed: '500.000000000000',
+          paid: '200.00',
+          credited: '50.50',
+          outstanding: '249.50',
+        },
+      ]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      const rows = await service.payables(TENANT, {});
+
+      expect(rows).toEqual([
+        {
+          supplierId: 'supplier-1',
+          supplierName: 'Nile',
+          invoiceCount: 2,
+          billed: '500.00',
+          paid: '200.00',
+          credited: '50.50',
+          outstanding: '249.50',
+        },
+      ]);
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect(values[0]).toBe(TENANT);
+      expect(values.slice(-2)).toEqual([null, null]);
+    });
+
+    it('passes a supplier filter through and refuses one that is not a UUID', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+      const supplier = '33333333-3333-7333-8333-333333333333';
+
+      await service.payables(TENANT, { supplierId: supplier });
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect(values.slice(-2)).toEqual([supplier, supplier]);
+      const refused = service.payables(TENANT, { supplierId: 'not-a-uuid' });
+      await expect(refused).rejects.toBeInstanceOf(BadRequestException);
+      await refused.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({ message: ['supplierId must be a UUID'] });
+      });
+    });
+
+    it('returns nothing when no supplier has any money recorded', async () => {
+      const service = serviceWith(baseTx({ $queryRaw: jest.fn().mockResolvedValue([]) }));
+
+      expect(await service.payables(TENANT, {})).toEqual([]);
     });
   });
 });

@@ -3748,3 +3748,74 @@ extended, one row in the data model document, and this entry. No dependency adde
 **Next task:** T-047, what a supplier is owed: one read-only view per supplier that adds up the invoices, what has
 been paid and what has been credited, so the money already recorded is answerable without opening tables. It needs
 no decision from the owner. Receiving stays where it is until the batch question is answered.
+
+## Cycle 47: 25 December 2026, 05:02-05:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-047, what each supplier is owed
+
+**Why this task.** Cycles 44 to 46 recorded invoices, payments and credit notes, and none of them answered the
+question a pharmacy asks every week: who do I owe, and how much. Until this cycle that meant opening three tables
+and doing the subtraction by hand, which is exactly where a bookkeeping mistake lives.
+
+**Scope completed:** `GET /reports/payables`, one row per supplier with the invoices billed, what has been paid,
+what has been credited and what is still owed, most owed first, with an optional `supplierId` filter.
+
+The reading is one query: three grouped sums, one per table, joined to the supplier. A pharmacy pays the supplier
+rather than the invoice, so the subtraction happens per supplier, which means a credit or an overpayment left on
+one invoice reduces what another invoice of the same supplier owes, and the figure never goes below zero. A
+supplier with nothing recorded against them is left out rather than listed at zero, the same rule the branch
+report follows: a row of zeros blurs "settled" with "nothing here".
+
+It reads invoices only, so an order that has not been invoiced is not a debt, and it is read-only: nothing here
+writes. A `supplierId` that is not a UUID is refused with `400`, and the tenant filter is in the query itself, so
+another pharmacy's suppliers are not visible and their money is not summed.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `SupplierPayablesView` and `payables`.
+- `src/reports/reports.controller.ts`: `GET /reports/payables`.
+- `test/unit/reports.service.spec.ts`: 3 tests.
+- `test/integration/reports-payables.spec.ts`: 7 tests.
+
+**Acceptance evidence:**
+
+| Check                                         | Result                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------- |
+| The three tables add up per supplier          | `300.00` billed, `150.00` paid, `50.00` credited, `100.00` outstanding |
+| The most owed supplier is first               | `100.00` before `75.00`                                                |
+| A supplier with nothing recorded is left out  | Not in the list                                                        |
+| One supplier can be read on its own           | One row, `75.00` outstanding                                           |
+| A supplier id that is not a UUID is refused   | `400` "supplierId must be a UUID"                                      |
+| Another pharmacy sees nothing                 | Empty list                                                             |
+| An overpayment never shows as a negative debt | `75.00` billed, `100.00` paid, `0.00` outstanding                      |
+| Checks green                                  | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 328 tests passed |
+| `npm run test:integration` | 29 suites, 273 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this
+entry. No migration, no dependency, no change to any existing reading.
+
+**Blockers / risks:**
+
+1. **Supplier-level netting hides a per-invoice overpayment.** The invoice view floors each invoice at zero, this
+   reading floors the supplier; when one invoice is overpaid and another is not, the two disagree by the
+   overpayment. The allocation table would let both agree, and it is still not written.
+2. **The credit note and allocation gaps from cycle 46 are unchanged.**
+3. **The batch question from cycle 29 is still open with the owner**, and receiving still waits on it.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-048, the allocation table the owner named: a payment is the money moving, an allocation is what it
+settled, so one payment can settle several invoices and the two readings above agree. It changes how a payment is
+recorded, so it is the one purchasing task left that needs his word on the shape before it is built, and the
+question is written down here rather than answered by me.

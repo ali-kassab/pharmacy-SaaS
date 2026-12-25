@@ -1,7 +1,12 @@
 import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
 import { TenantContext } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { BranchPerformanceView, DailyReportView, ReportsService } from './reports.service';
+import {
+  BranchPerformanceView,
+  DailyReportView,
+  ReportsService,
+  SupplierPayablesView,
+} from './reports.service';
 
 /** Readings over the pharmacy's own records. */
 @Controller('reports')
@@ -31,5 +36,14 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: BranchPerformanceView[] }> {
     return { data: await this.reports.branchPerformance(this.context(request).tenantId, query) };
+  }
+
+  /** What the pharmacy owes each supplier, most owed first. */
+  @Get('payables')
+  async payables(
+    @Req() request: RequestWithTenantContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: SupplierPayablesView[] }> {
+    return { data: await this.reports.payables(this.context(request).tenantId, query) };
   }
 }
