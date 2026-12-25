@@ -675,8 +675,10 @@ model PurchaseCreditNote {
 ///
 /// A payment is the money moving and an allocation is what it settled, two facts with different lifetimes. A
 /// payment can settle several invoices and an invoice can be settled by several payments, so the amount lives
-/// here rather than on the payment. The sum of a payment's allocations may never exceed the payment, which the
-/// service enforces while holding the payment row; the database enforces that each allocation is above zero.
+/// here rather than on the payment. The sum of a payment's allocations may never exceed the payment, and no
+/// allocation may exceed what its invoice still owes, both enforced by the service while holding the payment and
+/// invoice rows; the database enforces that each allocation is above zero. Money above an invoice's total stays
+/// unallocated on the payment, where a prepayment or an overpayment lives until a later invoice takes it.
 ///
 /// An allocation is a money record too: the application role may insert and read but neither update nor remove,
 /// so a wrong allocation is corrected by another allocation, the same rule sales, invoices, payments and credit

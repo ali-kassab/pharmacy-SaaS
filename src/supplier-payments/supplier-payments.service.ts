@@ -235,6 +235,31 @@ export class SupplierPaymentsService {
   }
 
   /**
+   * What an invoice still owes: its total, less what has been allocated to it and what has been credited.
+   *
+   * The same subtraction the invoice view makes, read here so an allocation cannot overshoot it. Never below zero.
+   */
+  private async invoiceRemaining(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    invoiceId: string,
+    total: Prisma.Decimal,
+  ): Promise<Prisma.Decimal> {
+    const allocated = await tx.supplierPaymentAllocation.aggregate({
+      where: { tenantId, purchaseInvoiceId: invoiceId },
+      _sum: { amount: true },
+    });
+    const credited = await tx.purchaseCreditNote.aggregate({
+      where: { tenantId, purchaseInvoiceId: invoiceId },
+      _sum: { amount: true },
+    });
+    const paidOrCredited = (allocated._sum.amount ?? new Prisma.Decimal(0)).plus(
+      credited._sum.amount ?? new Prisma.Decimal(0),
+    );
+    return Prisma.Decimal.max(total.minus(paidOrCredited), new Prisma.Decimal(0));
+  }
+
+  /**
    * Settle an invoice with a payment.
    *
    * A payment may stay unallocated as long as the pharmacy likes, so this is a separate act from recording one.
@@ -259,6 +284,17 @@ export class SupplierPaymentsService {
         throw new NotFoundException('Supplier payment not found');
       }
 
+      // The invoice is held too: two allocations sent at once must not both pass the check below and settle the
+      // same invoice twice.
+      const lockedInvoice = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM purchase_invoice
+        WHERE id = ${input.purchaseInvoiceId}::uuid AND tenant_id = ${tenantId}::uuid
+        FOR UPDATE
+      `;
+      if (lockedInvoice.length === 0) {
+        throw new NotFoundException('Purchase invoice not found');
+      }
+
       const payment = await tx.supplierPayment.findFirst({
         where: { id: paymentId, tenantId },
         select: {
@@ -274,7 +310,7 @@ export class SupplierPaymentsService {
 
       const invoice = await tx.purchaseInvoice.findFirst({
         where: { id: input.purchaseInvoiceId, tenantId },
-        select: { id: true, supplierId: true, invoiceNumber: true },
+        select: { id: true, supplierId: true, invoiceNumber: true, total: true },
       });
       if (!invoice) {
         throw new NotFoundException('Purchase invoice not found');
@@ -293,6 +329,16 @@ export class SupplierPaymentsService {
       if (amount.greaterThan(remaining)) {
         throw new ConflictException(
           `A payment of ${payment.amount.toFixed(2)} has ${remaining.toFixed(2)} left to allocate`,
+        );
+      }
+
+      // An allocation says this money settled this invoice, so it cannot settle more than the invoice still owes.
+      // Anything above that is a credit on the supplier's account: it stays unallocated on the payment until it
+      // is allocated to a later invoice, rather than making a settled invoice read as more than it was.
+      const owed = await this.invoiceRemaining(tx, tenantId, invoice.id, invoice.total);
+      if (amount.greaterThan(owed)) {
+        throw new ConflictException(
+          `An allocation of ${amount.toFixed(2)} is larger than the ${owed.toFixed(2)} still owed on invoice ${invoice.invoiceNumber}`,
         );
       }
 
@@ -341,10 +387,11 @@ export class SupplierPaymentsService {
       }
 
       let invoiceNumber: string | null = null;
+      let invoiceOwes: Prisma.Decimal | null = null;
       if (input.purchaseInvoiceId !== undefined) {
         const invoice = await tx.purchaseInvoice.findFirst({
           where: { id: input.purchaseInvoiceId, tenantId },
-          select: { id: true, supplierId: true, invoiceNumber: true },
+          select: { id: true, supplierId: true, invoiceNumber: true, total: true },
         });
         if (!invoice) {
           throw new NotFoundException('Purchase invoice not found');
@@ -353,6 +400,7 @@ export class SupplierPaymentsService {
           throw new ConflictException('The purchase invoice belongs to another supplier');
         }
         invoiceNumber = invoice.invoiceNumber;
+        invoiceOwes = await this.invoiceRemaining(tx, tenantId, invoice.id, invoice.total);
       }
 
       const row = await tx.supplierPayment.create({
@@ -371,19 +419,24 @@ export class SupplierPaymentsService {
       });
 
       // A payment that names its invoice settles it in the same breath: that is the one-invoice case, still the
-      // common one, and it is an allocation like any other so the invoice view has a single source to read.
+      // common one, and it is an allocation like any other so the invoice view has a single source to read. Only
+      // what the invoice still owes is allocated; anything above it stays unallocated on the payment, which is
+      // where a prepayment or an overpayment lives until a later invoice takes it.
       let allocated = new Prisma.Decimal(0);
-      if (input.purchaseInvoiceId !== undefined) {
-        await tx.supplierPaymentAllocation.create({
-          data: {
-            tenantId,
-            paymentId: row.id,
-            purchaseInvoiceId: input.purchaseInvoiceId,
-            amount: row.amount,
-            createdBy: actorUserId,
-          },
-        });
-        allocated = row.amount;
+      if (input.purchaseInvoiceId !== undefined && invoiceOwes !== null) {
+        const settles = Prisma.Decimal.min(row.amount, invoiceOwes);
+        if (settles.greaterThan(new Prisma.Decimal(0))) {
+          await tx.supplierPaymentAllocation.create({
+            data: {
+              tenantId,
+              paymentId: row.id,
+              purchaseInvoiceId: input.purchaseInvoiceId,
+              amount: settles,
+              createdBy: actorUserId,
+            },
+          });
+          allocated = settles;
+        }
       }
 
       await this.audit.record(

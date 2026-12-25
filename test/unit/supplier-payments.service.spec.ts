@@ -20,6 +20,7 @@ interface Tx {
     aggregate: jest.Mock;
     groupBy: jest.Mock;
   };
+  purchaseCreditNote: { aggregate: jest.Mock };
   $queryRaw: jest.Mock;
 }
 
@@ -70,9 +71,12 @@ function baseTx(overrides: Partial<Tx> = {}): Tx {
   return {
     supplier: { findFirst: jest.fn().mockResolvedValue({ id: SUPPLIER, name: 'Nile Medical' }) },
     purchaseInvoice: {
-      findFirst: jest
-        .fn()
-        .mockResolvedValue({ id: INVOICE, supplierId: SUPPLIER, invoiceNumber: 'INV-1042' }),
+      findFirst: jest.fn().mockResolvedValue({
+        id: INVOICE,
+        supplierId: SUPPLIER,
+        invoiceNumber: 'INV-1042',
+        total: new Prisma.Decimal('500.00'),
+      }),
     },
     supplierPayment: {
       create: jest.fn().mockResolvedValue(row()),
@@ -84,6 +88,9 @@ function baseTx(overrides: Partial<Tx> = {}): Tx {
       findMany: jest.fn().mockResolvedValue([]),
       aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
       groupBy: jest.fn().mockResolvedValue([]),
+    },
+    purchaseCreditNote: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
     },
     $queryRaw: jest.fn().mockResolvedValue([{ id: PAYMENT }]),
     ...overrides,
@@ -239,6 +246,7 @@ describe('SupplierPaymentsService', () => {
       id: INVOICE,
       supplierId: SUPPLIER,
       invoiceNumber: 'INV-1042',
+      total: new Prisma.Decimal('1000.00'),
     };
 
     function allocateTx(overrides: Partial<Tx> = {}): Tx {
@@ -313,9 +321,12 @@ describe('SupplierPaymentsService', () => {
     it('refuses an invoice that belongs to another supplier', async () => {
       const tx = allocateTx({
         purchaseInvoice: {
-          findFirst: jest
-            .fn()
-            .mockResolvedValue({ id: INVOICE, supplierId: 'another', invoiceNumber: 'INV-9' }),
+          findFirst: jest.fn().mockResolvedValue({
+            id: INVOICE,
+            supplierId: 'another',
+            invoiceNumber: 'INV-9',
+            total: new Prisma.Decimal('10.00'),
+          }),
         },
       });
       const { service } = serviceWith(tx);
@@ -396,6 +407,129 @@ describe('SupplierPaymentsService', () => {
 
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ invoiceNumber: 'INV-1042', amount: '100.00' });
+    });
+  });
+
+  describe('the invoice ceiling', () => {
+    it('refuses an allocation larger than what the invoice still owes', async () => {
+      const tx = baseTx({
+        purchaseInvoice: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: INVOICE,
+            supplierId: SUPPLIER,
+            invoiceNumber: 'INV-1042',
+            total: new Prisma.Decimal('100.00'),
+          }),
+        },
+        supplierPaymentAllocation: {
+          create: jest.fn(),
+          findMany: jest.fn(),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: new Prisma.Decimal('80.00') } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.allocate(TENANT, USER, PAYMENT, {
+          purchaseInvoiceId: INVOICE,
+          amount: '50.00',
+        }),
+      ).rejects.toThrow(
+        'An allocation of 50.00 is larger than the 20.00 still owed on invoice INV-1042',
+      );
+      expect(tx.supplierPaymentAllocation.create).not.toHaveBeenCalled();
+    });
+
+    it('counts a credit note against what the invoice owes', async () => {
+      const tx = baseTx({
+        purchaseInvoice: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: INVOICE,
+            supplierId: SUPPLIER,
+            invoiceNumber: 'INV-1042',
+            total: new Prisma.Decimal('100.00'),
+          }),
+        },
+        purchaseCreditNote: {
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: new Prisma.Decimal('60.00') } }),
+        },
+        supplierPaymentAllocation: {
+          create: jest.fn().mockResolvedValue(allocationRow()),
+          findMany: jest.fn(),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(
+        service.allocate(TENANT, USER, PAYMENT, {
+          purchaseInvoiceId: INVOICE,
+          amount: '50.00',
+        }),
+      ).rejects.toThrow(
+        'An allocation of 50.00 is larger than the 40.00 still owed on invoice INV-1042',
+      );
+    });
+
+    it('settles a payment only up to what the invoice owes and leaves the rest unallocated', async () => {
+      const tx = baseTx({
+        purchaseInvoice: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: INVOICE,
+            supplierId: SUPPLIER,
+            invoiceNumber: 'INV-1042',
+            total: new Prisma.Decimal('100.00'),
+          }),
+        },
+        supplierPaymentAllocation: {
+          create: jest.fn().mockResolvedValue(allocationRow()),
+          findMany: jest.fn(),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const created = await service.create(TENANT, USER, body);
+
+      expect(tx.supplierPaymentAllocation.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ amount: new Prisma.Decimal('100.00') }),
+        }),
+      );
+      expect(created.amount).toBe('228.44');
+      expect(created.allocatedTotal).toBe('100.00');
+      expect(created.unallocated).toBe('128.44');
+    });
+
+    it('allocates nothing when the invoice is already settled', async () => {
+      const tx = baseTx({
+        purchaseInvoice: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: INVOICE,
+            supplierId: SUPPLIER,
+            invoiceNumber: 'INV-1042',
+            total: new Prisma.Decimal('100.00'),
+          }),
+        },
+        supplierPaymentAllocation: {
+          create: jest.fn(),
+          findMany: jest.fn(),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { amount: new Prisma.Decimal('100.00') } }),
+          groupBy: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      const created = await service.create(TENANT, USER, body);
+
+      expect(tx.supplierPaymentAllocation.create).not.toHaveBeenCalled();
+      expect(created.allocatedTotal).toBe('0.00');
+      expect(created.unallocated).toBe('228.44');
     });
   });
 });

@@ -248,7 +248,7 @@ describe('supplier payment allocations module (integration)', () => {
     expect(noInvoice.body.message).toContain('purchaseInvoiceId is required');
   });
 
-  it('allows an invoice to be settled beyond its total, and never shows a negative debt', async () => {
+  it('refuses to settle an invoice beyond what it owes, and leaves the rest unallocated', async () => {
     const payment = await call('post', '/supplier-payments', {
       supplierId: supplierA,
       amount: '75.00',
@@ -257,16 +257,31 @@ describe('supplier payment allocations module (integration)', () => {
     });
     expect(payment.status).toBe(201);
 
-    const response = await call('post', `/supplier-payments/${payment.body.data.id}/allocations`, {
+    // The second invoice still owes 50.00: it was billed 100.00 and 50.00 has been allocated to it.
+    const tooMuch = await call('post', `/supplier-payments/${payment.body.data.id}/allocations`, {
       purchaseInvoiceId: invoiceTwo,
       amount: '75.00',
     });
-    expect(response.status).toBe(201);
+    expect(tooMuch.status).toBe(409);
+    expect(tooMuch.body.message).toBe(
+      `An allocation of 75.00 is larger than the 50.00 still owed on invoice INV-2-${suffix}`,
+    );
+
+    const settles = await call('post', `/supplier-payments/${payment.body.data.id}/allocations`, {
+      purchaseInvoiceId: invoiceTwo,
+      amount: '50.00',
+    });
+    expect(settles.status).toBe(201);
 
     const invoice = await call('get', `/purchase-invoices/${invoiceTwo}`);
     expect(invoice.body.data.total).toBe('100.00');
-    expect(invoice.body.data.paidTotal).toBe('125.00');
+    expect(invoice.body.data.paidTotal).toBe('100.00');
     expect(invoice.body.data.outstanding).toBe('0.00');
+
+    // The rest of the payment is still money that has left and settled nothing yet.
+    const unallocated = await call('get', `/supplier-payments/${payment.body.data.id}`);
+    expect(unallocated.body.data.allocatedTotal).toBe('50.00');
+    expect(unallocated.body.data.unallocated).toBe('25.00');
   });
 
   it('keeps another pharmacy from reading a payment allocations', async () => {

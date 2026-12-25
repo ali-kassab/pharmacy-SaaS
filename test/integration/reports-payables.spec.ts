@@ -253,18 +253,26 @@ describe('supplier payables report (integration)', () => {
       outstanding: '75.00',
     });
 
-    const allocation = await request(app.getHttpServer())
+    // An invoice cannot be settled beyond its own total, so the extra stays on the payment.
+    const tooMuch = await request(app.getHttpServer())
       .post(`/supplier-payments/${extra.body.data.id}/allocations`)
       .set('x-dev-user-id', memberOfA)
       .set('x-tenant-id', tenantA)
       .send({ purchaseInvoiceId: invoiceB1, amount: '100.00' });
+    expect(tooMuch.status).toBe(409);
+
+    const allocation = await request(app.getHttpServer())
+      .post(`/supplier-payments/${extra.body.data.id}/allocations`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ purchaseInvoiceId: invoiceB1, amount: '75.00' });
     expect(allocation.status).toBe(201);
 
-    // Allocated in full, and the debt stops at zero rather than turning negative.
+    // Settled in full, and the debt stops at zero rather than turning negative.
     const settled = await call(`/reports/payables?supplierId=${supplierB}`);
     expect(settled.body.data[0]).toMatchObject({
       billed: '75.00',
-      paid: '100.00',
+      paid: '75.00',
       outstanding: '0.00',
     });
   });

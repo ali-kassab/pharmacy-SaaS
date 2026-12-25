@@ -3927,3 +3927,85 @@ sentences corrected, and this entry. No dependency added.
 
 **Next task:** T-049, what was bought: a purchase register over a window, per supplier and product, so the money
 recorded in cycles 44 to 48 can be read as buying rather than only as debt. It needs no decision from the owner.
+
+## Cycle 49: 25 December 2026, 05:25-05:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-048 correction: an allocation may not settle more than its invoice owes
+
+**Why this task.** Cycle 48 capped an allocation only at the payment and let it settle an invoice past that
+invoice's total. That was wrong in a way that looks confident: an allocation says this money settled this invoice,
+so an invoice settled beyond its own total reads as fully paid while the excess sits nowhere, and the supplier
+reading, which sums allocations, then carries a figure no screen explains. Overpaying a supplier is real; the
+overpayment is a credit on the supplier's account, not a settlement of an invoice that was already settled.
+
+**Scope completed:** an allocation is now capped twice, and the second cap is the invoice.
+
+An allocation may not exceed what the invoice still owes, which is its total less what has already been allocated
+to it and what has been credited against it, never below zero. Both the payment row and the invoice row are held
+for the length of the transaction, so two allocations sent at once can neither overshoot the payment nor settle the
+same invoice twice. The refusal names the invoice and the figure: `An allocation of 75.00 is larger than the 50.00
+still owed on invoice INV-2-...`.
+
+A payment recorded with an invoice now settles only up to what that invoice owes. The rest stays unallocated on the
+payment, which is exactly the state cycle 48 built for: money that has left and has not yet been matched. A payment
+against an invoice that is already settled records no allocation at all and shows the whole amount unallocated,
+rather than being refused, because the money did leave and refusing it would push the pharmacist back to paper.
+
+**Files changed:**
+
+- `src/supplier-payments/supplier-payments.service.ts`: `invoiceRemaining`, the second cap in `allocate`, the
+  invoice row lock, and the partial allocation in `create`.
+- `test/unit/supplier-payments.service.spec.ts`: 4 tests, and the credit aggregate the new cap reads.
+- `test/integration/supplier-payment-allocations-module.spec.ts`: the over-allocation test now pins the refusal and
+  the remainder left unallocated.
+- `test/integration/reports-payables.spec.ts`: the overpayment test now settles 75.00 of a 75.00 invoice and shows
+  the other 25.00 waiting on the payment.
+- `docs/data-model.md` and the `SupplierPaymentAllocation` comment in `prisma/schema.prisma`: both caps named.
+
+**Acceptance evidence:**
+
+| Check                                                         | Result                                                                |
+| ------------------------------------------------------------- | --------------------------------------------------------------------- |
+| An allocation beyond what the invoice owes is refused         | `409` "An allocation of 75.00 is larger than the 50.00 still owed..." |
+| The refused allocation writes nothing                         | No row, no audit entry, the payment untouched                         |
+| The rest of the payment stays unallocated                     | `50.00` allocated, `25.00` unallocated on a `75.00` payment           |
+| A credit note reduces what can still be allocated             | `60.00` credited leaves `40.00` on a `100.00` invoice                 |
+| A payment against a partly owed invoice settles only the debt | `100.00` allocated of a `228.44` payment, `128.44` unallocated        |
+| A payment against a settled invoice allocates nothing         | No allocation row, `0.00` allocated, the full amount unallocated      |
+| The payment cap still refuses first                           | `409` "A payment of 228.44 has 28.44 left to allocate"                |
+| The supplier reading agrees with the invoice                  | `75.00` billed, `75.00` paid, `0.00` outstanding                      |
+| Checks green                                                  | See below                                                             |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 339 tests passed |
+| `npm run test:integration` | 30 suites, 285 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method added and two call sites changed, four unit tests and two
+integration tests corrected, two documentation sentences corrected, and this entry. No migration, no dependency, no
+schema change.
+
+**Blockers / risks:**
+
+1. **A payment entered against a settled invoice now records no allocation and says so only through
+   `allocatedTotal` `0.00`.** It is not refused, which is deliberate, but nothing on the response points the
+   pharmacist at the invoice they meant. A later cycle could return a hint, and it is not needed to keep the books
+   right.
+2. **The two caps are guarded by row locks and no test sends two allocations at once.** The locks are the
+   mechanism; a concurrency test would need two connections racing on purpose.
+3. **The backfill from cycle 48 has still not run against real rows.** Unchanged: the local database holds no
+   history.
+4. **The credit note reversal gap from cycle 46 is unchanged**, and the batch question from cycle 29 is still open
+   with the owner, so receiving still waits.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-049, what was bought: a purchase register over a window, per supplier and product, so the money
+recorded in cycles 44 to 49 can be read as buying rather than only as debt. It needs no decision from the owner.
