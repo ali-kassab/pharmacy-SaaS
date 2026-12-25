@@ -35,7 +35,9 @@ export interface PurchaseInvoiceView {
   total: string;
   /** What has been paid against this invoice, from the payments recorded so far. */
   paidTotal: string;
-  /** What is still owed: the total minus what was paid, never below zero. */
+  /** What has been credited against this invoice by credit notes. */
+  creditedTotal: string;
+  /** What is still owed: the total minus what was paid and credited, never below zero. */
   outstanding: string;
   note: string | null;
   createdAt: Date;
@@ -101,6 +103,7 @@ function toView(
   row: InvoiceRow,
   lines: PurchaseInvoiceLineView[],
   paidTotal: Prisma.Decimal,
+  creditedTotal: Prisma.Decimal,
 ): PurchaseInvoiceView {
   return {
     id: row.id,
@@ -117,8 +120,9 @@ function toView(
     taxTotal: row.taxTotal.toFixed(2),
     total: row.total.toFixed(2),
     paidTotal: paidTotal.toFixed(2),
+    creditedTotal: creditedTotal.toFixed(2),
     outstanding: toMoney(
-      Prisma.Decimal.max(row.total.minus(paidTotal), new Prisma.Decimal(0)),
+      Prisma.Decimal.max(row.total.minus(paidTotal).minus(creditedTotal), new Prisma.Decimal(0)),
     ).toFixed(2),
     note: row.note,
     createdAt: row.createdAt,
@@ -373,6 +377,12 @@ export class PurchaseInvoicesService {
     });
     const paidTotal = paid._sum.amount ?? new Prisma.Decimal(0);
 
+    const credited = await tx.purchaseCreditNote.aggregate({
+      where: { tenantId, purchaseInvoiceId: invoiceId },
+      _sum: { amount: true },
+    });
+    const creditedTotal = credited._sum.amount ?? new Prisma.Decimal(0);
+
     const lines = invoice.lines.map((line) => ({
       productId: line.productId,
       productName: line.product.name,
@@ -381,6 +391,6 @@ export class PurchaseInvoicesService {
       lineTotal: line.lineTotal.toFixed(2),
     }));
 
-    return toView(invoice, lines, paidTotal);
+    return toView(invoice, lines, paidTotal, creditedTotal);
   }
 }

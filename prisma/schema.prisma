@@ -92,6 +92,7 @@ model Supplier {
   priceQuotes      SupplierPriceQuote[]
   purchaseInvoices PurchaseInvoice[]
   payments         SupplierPayment[]
+  creditNotes      PurchaseCreditNote[]
 
   @@unique([tenantId, name])
   // Composite key target, so a purchase order can reference a supplier together with its tenant.
@@ -569,11 +570,12 @@ model PurchaseInvoice {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch           Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  supplier         Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  purchaseOrder    PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  lines            PurchaseInvoiceLine[]
-  supplierPayments SupplierPayment[]
+  branch              Branch                @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  supplier            Supplier              @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  purchaseOrder       PurchaseOrder?        @relation(fields: [purchaseOrderId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines               PurchaseInvoiceLine[]
+  supplierPayments    SupplierPayment[]
+  purchaseCreditNotes PurchaseCreditNote[]
 
   // The supplier's own numbering, unique inside the pharmacy and the supplier.
   @@unique([supplierId, invoiceNumber])
@@ -631,4 +633,37 @@ model SupplierPayment {
   @@index([tenantId, supplierId, paidOn])
   @@index([tenantId, paidOn])
   @@map("supplier_payment")
+}
+
+/// A credit note against a supplier invoice: the record that corrects a wrong invoice.
+///
+/// An accounting record is not edited, it is corrected by another record, which is section 9's rule and the
+/// reason the application role cannot update or delete an invoice. This is that other record: what the supplier
+/// credited, on what day, for what reason, and against which invoice.
+///
+/// Tenant-scoped, with the same composite keys as the invoice it corrects. The number is the supplier's own, so
+/// it is unique per supplier inside the pharmacy, exactly like the invoice number. There are no lines: a credit
+/// note here corrects the money on one invoice, and crediting individual lines is a later refinement.
+model PurchaseCreditNote {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  tenantId          String   @map("tenant_id") @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  purchaseInvoiceId String   @map("purchase_invoice_id") @db.Uuid
+  creditNumber      String   @map("credit_number")
+  issuedOn          DateTime @map("issued_on") @db.Date
+  amount            Decimal  @db.Decimal(14, 2)
+  reason            String
+  createdBy         String?  @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier        @relation(fields: [supplierId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  invoice  PurchaseInvoice @relation(fields: [purchaseInvoiceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  // The supplier's own numbering, unique inside the pharmacy and the supplier.
+  @@unique([supplierId, creditNumber])
+  @@unique([id, tenantId])
+  @@index([tenantId, purchaseInvoiceId, issuedOn])
+  @@index([tenantId, issuedOn])
+  @@map("purchase_credit_note")
 }

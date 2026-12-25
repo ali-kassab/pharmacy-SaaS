@@ -3655,3 +3655,96 @@ migration, no dependency.
 
 **Next task:** T-046, the credit note: the table and the API that let a wrong invoice be corrected by another
 record, which is what the owner asked for and the last gap in this part of purchasing before receiving.
+
+## Cycle 46: 25 December 2026, 01:45-02:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-046, the credit note
+
+**Why this task.** Cycle 45 left a wrong invoice with no honest way out: an invoice is never edited and never
+deleted, so until this cycle a mistake could only be described in a note nobody's books read. The owner asked for
+the correction to be a record of its own, an accounting record is corrected by another record rather than by
+editing the first one, and this is that record.
+
+**Scope completed:** the `purchase_credit_note` table and its migration, and `POST /purchase-credit-notes`,
+`GET /purchase-credit-notes/:id` and `GET /purchase-credit-notes`, plus `creditedTotal` on the purchase invoice.
+
+A credit note names the supplier, the invoice, the supplier's own credit number, the day it was issued, the amount
+and a reason. The reason is required and it is written into the audit entry: a correction nobody can explain in
+six months is a correction that will be reversed by guesswork. Recording one checks that the supplier belongs to
+the pharmacy and that the invoice belongs to that same supplier, the check cycle 45 added for payments, and it
+refuses a credit that would take the invoice below zero: `A credit of 200.00 is larger than the 150.00 left on
+invoice INV-...`. The supplier's credit number is unique inside the pharmacy per supplier, so a paper credit note
+cannot be entered twice, and the refusal says which supplier and which number.
+
+The invoice view now reports `creditedTotal`, and `outstanding` is `total - paid - credited`, floored at zero. So
+the three numbers on an invoice are the whole story of what was billed, what was paid, and what was credited,
+without opening another table.
+
+The table is append-only at the database level as well as in the API: the application role holds `INSERT` and
+`SELECT` only, with `UPDATE` and `DELETE` revoked, the same shape the other money tables use. Row-level security
+is enabled with the tenant policy, and the amount carries a check that it is above zero. `issuedOn` is a `DATE`
+column and its list window is compared as whole Cairo days, for the reason found in cycle 43.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: `PurchaseCreditNote`, with back-relations on `Supplier` and `PurchaseInvoice`.
+- `prisma/migrations/20261225000403_purchase_credit_note/migration.sql`: table, indexes, composite foreign keys,
+  amount check, RLS policy, and the grant reduction.
+- `src/purchase-credit-notes/`: `purchase-credit-notes.dto.ts`, `purchase-credit-notes.service.ts`,
+  `purchase-credit-notes.controller.ts`, `purchase-credit-notes.module.ts`.
+- `src/app.module.ts`: the module registered.
+- `src/purchase-invoices/purchase-invoices.service.ts`: `creditedTotal`, and `outstanding` net of credits.
+- `test/unit/purchase-credit-notes.dto.spec.ts`, `test/unit/purchase-credit-notes.service.spec.ts`: 13 tests.
+- `test/unit/purchase-invoices.service.spec.ts`: the credit aggregate added to the transaction double.
+- `test/integration/purchase-credit-notes-module.spec.ts`: 12 tests.
+- `docs/data-model.md`: the `PurchaseCreditNote` row in section 6.
+
+**Acceptance evidence:**
+
+| Check                                                      | Result                                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| A credit note is recorded against an invoice               | `201`, supplier name, invoice number and credit number resolved |
+| The invoice then reports the credit and owes less          | `200.00` total, `50.00` credited, `150.00` outstanding          |
+| A credit larger than what is left is refused               | `409` "A credit of 200.00 is larger than the 150.00 left..."    |
+| A credit cannot correct another supplier's invoice         | `409` "The purchase invoice belongs to another supplier"        |
+| The supplier's credit number cannot repeat                 | `409` "Nile ... already has a credit note numbered CN-..."      |
+| A credit of nothing and one with no reason are refused     | `400` from validation, and the database check behind the amount |
+| The list is newest issued day first and filters by day     | `CN-...` before `CN-OLD-...`; a one-day window returns one row  |
+| Another pharmacy sees nothing and cannot read one          | Empty list, `404` on read                                       |
+| Credit notes reach the audit log, with the reason          | Two `purchase_credit_note.created` entries                      |
+| The application role cannot update or delete a credit note | `permission denied` on both                                     |
+| Checks green                                               | See below                                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 325 tests passed |
+| `npm run test:integration` | 28 suites, 266 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, one model and its two back-relations, four source files added and one
+registered in the root module, one existing service extended with a derived field, four test files added or
+extended, one row in the data model document, and this entry. No dependency added.
+
+**Blockers / risks:**
+
+1. **A credit note cannot be reversed yet.** A credit entered wrongly is corrected by another credit, which the
+   ceiling allows only while there is room; the reversing record for a credit is the same work as the allocation
+   table, and neither is written.
+2. **The ceiling is the invoice total, not the invoice's lines.** A credit larger than one line but smaller than
+   the invoice is accepted, because nothing here says which line was credited. Crediting a line needs the line to
+   carry a credited amount, which is the same shape as the allocation table.
+3. **The allocation gap from cycles 44 and 45 is unchanged.** One payment still settles one invoice.
+4. **The batch question from cycle 29 is still open with the owner.** Unchanged here, and receiving still waits
+   on it.
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-047, what a supplier is owed: one read-only view per supplier that adds up the invoices, what has
+been paid and what has been credited, so the money already recorded is answerable without opening tables. It needs
+no decision from the owner. Receiving stays where it is until the batch question is answered.

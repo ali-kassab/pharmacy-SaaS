@@ -20,6 +20,7 @@ interface Tx {
   purchaseInvoice: { create: jest.Mock; findFirst: jest.Mock; findMany: jest.Mock };
   purchaseInvoiceLine: { createMany: jest.Mock };
   supplierPayment: { aggregate: jest.Mock };
+  purchaseCreditNote: { aggregate: jest.Mock };
 }
 
 function serviceWith(tx: Tx): { service: PurchaseInvoicesService; audit: { record: jest.Mock } } {
@@ -78,6 +79,9 @@ function baseTx(overrides: Partial<Tx> = {}): Tx {
     },
     purchaseInvoiceLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     supplierPayment: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amount: new Prisma.Decimal('0') } }),
+    },
+    purchaseCreditNote: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { amount: new Prisma.Decimal('0') } }),
     },
     ...overrides,
