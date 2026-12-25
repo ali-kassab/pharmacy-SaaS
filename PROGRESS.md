@@ -4225,3 +4225,77 @@ entry. No migration, no dependency, no change to an existing reading.
 that names the void, a second void refused, and the audit entry that says who did it. The vocabulary is the
 specification's own, so it needs no decision from the owner, and it closes the last way a counter mistake has no
 record.
+
+## Cycle 53: 25 December 2026, 17:05-17:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-052, voiding a sale
+
+**Why this task.** The database has carried a `VOIDED` sale status since the sale table was written and every
+reading already leaves a voided sale out of the money, but nothing could set it. A counter mistake therefore had no
+way out: the sale stayed in the takings and the stock stayed off the shelf. The vocabulary is the specification's
+own, so this closes the gap without inventing a rule.
+
+**Scope completed:** `POST /branches/:branchId/sales/:id/void`.
+
+Voiding a completed sale sets its status to `VOIDED` in a conditional update, so two voids sent at once cannot both
+win and put the stock back twice; the loser gets `409 This sale is already voided`. Each line returns to the shelf
+with a stock movement carrying the reason `RETURN`, a positive quantity and the reference `sale_void`, so the shelf
+has a record of why it went up. The sale and its lines are not touched, so the money it took stays readable in the
+record and the audit entry says who voided it, for how much and how many lines.
+
+**Files changed:**
+
+- `src/sales/sales.service.ts`: `void`, and the sale view read pulled into `loadSale` so `get` and `void` share it.
+- `src/sales/sales.controller.ts`: `POST /:id/void`.
+- `test/unit/sales.service.spec.ts`: 4 tests.
+- `test/integration/sale-void-module.spec.ts`: 8 tests.
+- `docs/data-model.md`: the sale row now says a mistake is voided rather than deleted.
+
+**Acceptance evidence:**
+
+| Check                                                | Result                                                           |
+| ---------------------------------------------------- | ---------------------------------------------------------------- |
+| A sale takes the stock off the shelf                 | `10.000` in, `3` sold, `7.000` on hand                           |
+| Voiding puts the stock back                          | `10.000` on hand, a movement of `3.000` with reason `RETURN`     |
+| The voided sale stops counting as revenue            | Branch summary `0.00` net, the sales register empty              |
+| The voided sale stays readable                       | `VOIDED`, its line still `82.05`                                 |
+| A second void is refused and puts nothing back twice | `409` "This sale is already voided", stock unchanged at `10.000` |
+| The void reaches the audit log                       | One `sale.voided` entry, `{ total: '82.05', lineCount: 1 }`      |
+| Another pharmacy cannot void it                      | `404`, stock unchanged                                           |
+| A missing sale, and a malformed id, are refused      | `404`, and `400` "id must be a UUID"                             |
+| Checks green                                         | See below                                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 353 tests passed |
+| `npm run test:integration` | 34 suites, 311 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method added and the sale view read extracted, one endpoint added, three
+test files added or extended, one documentation sentence corrected, this entry. No migration, no dependency.
+
+**Blockers / risks:**
+
+1. **A void returns the stock but names no batch.** The movement carries the product and the branch, not which batch
+   the boxes came from, because a sale did not record that either; the batch question from cycle 29 is the same gap
+   seen from the other side.
+2. **A void is all or nothing.** There is no partial void and no return of one line, which is a different record: a
+   customer bringing goods back is a return, not a mistake at the counter, and the specification lists returns
+   separately.
+3. **The money is not reversed anywhere a payment exists.** A sale here has no tender yet, so voiding has nothing to
+   refund; when payments at the counter are built, a void will have to say what happens to the cash.
+4. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+5. **The credit note reversal gap from cycle 46 is unchanged.**
+6. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-053, the stock ledger: every movement for a product at a branch over a window, with its reason and
+what caused it, which is the reading that explains why the shelf holds what it holds. It reads what is already
+recorded, needs no decision from the owner, and it is the last reading in inventory that the batch answer does not
+block.

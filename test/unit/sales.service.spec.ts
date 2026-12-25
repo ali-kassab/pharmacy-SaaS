@@ -695,4 +695,161 @@ describe('SalesService', () => {
       await expect(service.byCustomer(TENANT, 'customer-9', {})).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('voiding a sale', () => {
+    function voidTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        sale: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sale-1',
+            status: 'COMPLETED',
+            total: new Prisma.Decimal('29.00'),
+            lines: [{ productId: PRODUCT, quantity: new Prisma.Decimal('1.000') }],
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+        stockItem: {
+          upsert: jest.fn().mockResolvedValue({ id: 'item-1' }),
+          updateMany: jest.fn(),
+          findUnique: jest.fn(),
+        },
+        ...overrides,
+      });
+    }
+
+    it('marks the sale voided, puts the stock back and audits it', async () => {
+      const tx = voidTx({
+        sale: {
+          findFirst: jest
+            .fn()
+            .mockResolvedValueOnce({
+              id: 'sale-1',
+              status: 'COMPLETED',
+              total: new Prisma.Decimal('29.00'),
+              lines: [{ productId: PRODUCT, quantity: new Prisma.Decimal('1.000') }],
+            })
+            .mockResolvedValueOnce({
+              id: 'sale-1',
+              branchId: BRANCH,
+              customerId: null,
+              customer: null,
+              status: 'VOIDED',
+              subtotal: new Prisma.Decimal('29.00'),
+              discountTotal: new Prisma.Decimal('0.00'),
+              total: new Prisma.Decimal('29.00'),
+              createdAt: new Date('2026-12-21T12:00:00Z'),
+              lines: [
+                {
+                  productId: PRODUCT,
+                  quantity: new Prisma.Decimal('1.000'),
+                  unitPrice: new Prisma.Decimal('29.0000'),
+                  discount: new Prisma.Decimal('0.00'),
+                  lineTotal: new Prisma.Decimal('29.00'),
+                  product: { name: 'Panadol' },
+                },
+              ],
+            }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+      });
+      const { service, audit } = serviceWith(tx);
+      const calls = tx as unknown as {
+        sale: { updateMany: jest.Mock };
+        stockItem: { upsert: jest.Mock };
+      };
+
+      await service.void(TENANT, USER, BRANCH, 'sale-1');
+
+      expect(calls.sale.updateMany).toHaveBeenCalledWith({
+        where: { id: 'sale-1', tenantId: TENANT, branchId: BRANCH, status: 'COMPLETED' },
+        data: { status: 'VOIDED' },
+      });
+      expect(calls.stockItem.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { branchId_productId: { branchId: BRANCH, productId: PRODUCT } },
+          update: { quantity: { increment: new Prisma.Decimal('1.000') } },
+        }),
+      );
+      expect(tx.stockMovement.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            quantityDelta: new Prisma.Decimal('1.000'),
+            reason: 'RETURN',
+            referenceType: 'sale_void',
+            referenceId: 'sale-1',
+          }),
+        }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'sale.voided',
+          entityId: 'sale-1',
+          metadata: { total: '29.00', lineCount: 1 },
+        }),
+        tx,
+      );
+    });
+
+    it('refuses a sale that is already voided', async () => {
+      const tx = voidTx({
+        sale: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sale-1',
+            status: 'VOIDED',
+            total: new Prisma.Decimal('29.00'),
+            lines: [],
+          }),
+          updateMany: jest.fn(),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+      const calls = tx as unknown as { stockItem: { upsert: jest.Mock } };
+
+      await expect(service.void(TENANT, USER, BRANCH, 'sale-1')).rejects.toThrow(
+        'This sale is already voided',
+      );
+      expect(calls.stockItem.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses when another request voided it first', async () => {
+      const tx = voidTx({
+        sale: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'sale-1',
+            status: 'COMPLETED',
+            total: new Prisma.Decimal('29.00'),
+            lines: [{ productId: PRODUCT, quantity: new Prisma.Decimal('1.000') }],
+          }),
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+      const calls = tx as unknown as { stockItem: { upsert: jest.Mock } };
+
+      await expect(service.void(TENANT, USER, BRANCH, 'sale-1')).rejects.toThrow(ConflictException);
+      expect(calls.stockItem.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses a sale that is not in this branch', async () => {
+      const tx = voidTx({
+        sale: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          updateMany: jest.fn(),
+          create: jest.fn(),
+          findMany: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      await expect(service.void(TENANT, USER, BRANCH, 'sale-1')).rejects.toThrow(NotFoundException);
+    });
+  });
 });

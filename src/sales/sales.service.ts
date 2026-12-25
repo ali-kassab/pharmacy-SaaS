@@ -376,57 +376,152 @@ export class SalesService {
   async get(tenantId: string, branchId: string, saleId: string): Promise<SaleView> {
     return this.tenantPrisma.run(tenantId, async (tx) => {
       await this.assertBranch(tx, tenantId, branchId);
+      return this.loadSale(tx, tenantId, branchId, saleId);
+    });
+  }
+
+  /**
+   * Void a completed sale: the mistake a counter makes, corrected by a record rather than by an edit.
+   *
+   * The status moves to VOIDED in a conditional update, so two voids sent at once cannot both win and put the stock
+   * back twice. The stock returns to the shelf with a movement for each line, carrying the reason RETURN and naming
+   * the void, so the shelf has a record of why it went up. The sale itself is not deleted and its lines are not
+   * touched: the money it took stays in the record and every reading already leaves a voided sale out of revenue.
+   */
+  async void(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    saleId: string,
+  ): Promise<SaleView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
 
       const sale = await tx.sale.findFirst({
         where: { id: saleId, tenantId, branchId },
         select: {
           id: true,
-          branchId: true,
-          customerId: true,
-          customer: { select: { name: true } },
           status: true,
-          subtotal: true,
-          discountTotal: true,
           total: true,
-          createdAt: true,
-          lines: {
-            orderBy: { id: 'asc' },
-            select: {
-              productId: true,
-              quantity: true,
-              unitPrice: true,
-              discount: true,
-              lineTotal: true,
-              product: { select: { name: true } },
-            },
-          },
+          lines: { select: { productId: true, quantity: true } },
         },
       });
-
       if (!sale) {
         throw new NotFoundException('Sale not found');
       }
+      if (sale.status === 'VOIDED') {
+        throw new ConflictException('This sale is already voided');
+      }
 
-      return {
-        id: sale.id,
-        branchId: sale.branchId,
-        customerId: sale.customerId,
-        customerName: sale.customer?.name ?? null,
-        status: sale.status,
-        subtotal: sale.subtotal.toFixed(2),
-        discountTotal: sale.discountTotal.toFixed(2),
-        total: sale.total.toFixed(2),
-        createdAt: sale.createdAt,
-        lines: sale.lines.map((line) => ({
-          productId: line.productId,
-          productName: line.product.name,
-          quantity: line.quantity.toFixed(3),
-          unitPrice: line.unitPrice.toFixed(4),
-          discount: line.discount.toFixed(2),
-          lineTotal: line.lineTotal.toFixed(2),
-        })),
-      };
+      const voided = await tx.sale.updateMany({
+        where: { id: saleId, tenantId, branchId, status: 'COMPLETED' },
+        data: { status: 'VOIDED' },
+      });
+      if (voided.count === 0) {
+        throw new ConflictException('This sale is already voided');
+      }
+
+      for (const line of sale.lines) {
+        await tx.stockItem.upsert({
+          where: { branchId_productId: { branchId, productId: line.productId } },
+          create: {
+            tenantId,
+            branchId,
+            productId: line.productId,
+            quantity: line.quantity,
+          },
+          update: { quantity: { increment: line.quantity } },
+        });
+
+        await tx.stockMovement.create({
+          data: {
+            tenantId,
+            branchId,
+            productId: line.productId,
+            quantityDelta: line.quantity,
+            reason: 'RETURN',
+            referenceType: 'sale_void',
+            referenceId: saleId,
+            createdBy: actorUserId,
+          },
+        });
+      }
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'sale.voided',
+          entityType: 'sale',
+          entityId: saleId,
+          metadata: {
+            total: sale.total.toFixed(2),
+            lineCount: sale.lines.length,
+          },
+        },
+        tx,
+      );
+
+      return this.loadSale(tx, tenantId, branchId, saleId);
     });
+  }
+
+  private async loadSale(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    saleId: string,
+  ): Promise<SaleView> {
+    const sale = await tx.sale.findFirst({
+      where: { id: saleId, tenantId, branchId },
+      select: {
+        id: true,
+        branchId: true,
+        customerId: true,
+        customer: { select: { name: true } },
+        status: true,
+        subtotal: true,
+        discountTotal: true,
+        total: true,
+        createdAt: true,
+        lines: {
+          orderBy: { id: 'asc' },
+          select: {
+            productId: true,
+            quantity: true,
+            unitPrice: true,
+            discount: true,
+            lineTotal: true,
+            product: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    if (!sale) {
+      throw new NotFoundException('Sale not found');
+    }
+
+    return {
+      id: sale.id,
+      branchId: sale.branchId,
+      customerId: sale.customerId,
+      customerName: sale.customer?.name ?? null,
+      status: sale.status,
+      subtotal: sale.subtotal.toFixed(2),
+      discountTotal: sale.discountTotal.toFixed(2),
+      total: sale.total.toFixed(2),
+      createdAt: sale.createdAt,
+      lines: sale.lines.map((line) => ({
+        productId: line.productId,
+        productName: line.product.name,
+        quantity: line.quantity.toFixed(3),
+        unitPrice: line.unitPrice.toFixed(4),
+        discount: line.discount.toFixed(2),
+        lineTotal: line.lineTotal.toFixed(2),
+      })),
+    };
   }
 
   async create(

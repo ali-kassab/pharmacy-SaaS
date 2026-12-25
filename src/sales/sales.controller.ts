@@ -93,4 +93,19 @@ export class SalesController {
     const context = this.context(request);
     return { data: await this.sales.create(context.tenantId, context.userId, branchId, body) };
   }
+
+  /** Void a completed sale: the stock returns to the shelf and the sale stops counting as revenue. */
+  @Post(':id/void')
+  @HttpCode(200)
+  async void(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+  ): Promise<{ data: SaleView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return { data: await this.sales.void(context.tenantId, context.userId, branchId, id) };
+  }
 }
