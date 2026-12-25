@@ -4009,3 +4009,73 @@ schema change.
 
 **Next task:** T-049, what was bought: a purchase register over a window, per supplier and product, so the money
 recorded in cycles 44 to 49 can be read as buying rather than only as debt. It needs no decision from the owner.
+
+## Cycle 50: 25 December 2026, 08:03-08:15 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-049, the purchase register
+
+**Why this task.** Cycles 44 to 49 recorded what the pharmacy owes, what it paid and what was credited, and every
+one of those readings is about debt. None of them answered the other question a buyer asks: what did we actually
+buy, from whom, and what did it cost. That reading needs the invoice lines, and it is the last one in purchasing
+that does not depend on the batch answer or on a decision from the owner.
+
+**Scope completed:** `GET /reports/purchases`, one row per supplier and product over a window: the quantity bought,
+the money spent, and how many invoices it came from, largest amount first, with the window defaulting to the last
+thirty Cairo days.
+
+It reads the invoice lines, joined to the invoice, the supplier and the product, so an order that has not been
+invoiced is not in the register. It is gross of credit notes on purpose: the register records the buying, and a
+credit note is the correction of it, kept in its own table and readable there. The invoice date is a `DATE` column,
+so both ends of the window are turned into whole Cairo days before the comparison, for the reason found in cycle 43.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `PurchaseRegisterView` and `purchases`.
+- `src/reports/reports.controller.ts`: `GET /reports/purchases`.
+- `test/unit/reports.service.spec.ts`: 4 tests.
+- `test/integration/reports-purchases.spec.ts`: 6 tests.
+
+**Acceptance evidence:**
+
+| Check                                              | Result                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------- |
+| Two invoices for the same product add into one row | `15.000` boxes for `305.00` from two invoices                 |
+| Two suppliers for the same product stay apart      | `Nile` `80.00` and `Ibn Sina` `45.00`, both for Augmentin     |
+| The largest amount comes first                     | `305.00`, then `80.00`, then `45.00`                          |
+| An invoice outside the window is left out          | A November invoice of `1980.00` absent from a December window |
+| A window that runs backwards is refused            | `400` "from must not be later than to"                        |
+| No window means the last thirty Cairo days         | Three December rows, a window exactly thirty days wide        |
+| Another pharmacy sees nothing                      | Empty list                                                    |
+| Checks green                                       | See below                                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 343 tests passed |
+| `npm run test:integration` | 31 suites, 291 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this
+entry. No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The register is gross of credit notes.** A supplier who billed 300 and credited 50 shows as 300 bought. The
+   credit is a separate reading and the two are meant to be read together; netting them here would hide the buying.
+2. **It is per supplier and product, not per invoice.** An invoice-level register is a different reading and would
+   mostly repeat `GET /purchase-invoices`.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits, and the register
+   reads invoices rather than stock.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** the purchasing area now has its record and its readings, and what remains in it waits on the batch
+answer. T-050 should move to the next unfinished area the specification approves, and the smallest one is the
+supplier statement: one supplier, their invoices, payments and credit notes in date order with a running balance,
+which is what a pharmacy sends a supplier when the two disagree. It needs no decision from the owner.

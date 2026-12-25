@@ -13,6 +13,18 @@ export interface DailyReportView {
   net: string;
 }
 
+export interface PurchaseRegisterView {
+  supplierId: string;
+  supplierName: string;
+  productId: string;
+  productName: string;
+  invoiceCount: number;
+  quantity: string;
+  amount: string;
+  from: Date;
+  until: Date;
+}
+
 export interface SupplierPayablesView {
   supplierId: string;
   supplierName: string;
@@ -212,6 +224,68 @@ export class ReportsService {
         paid: new Prisma.Decimal(row.paid).toFixed(2),
         credited: new Prisma.Decimal(row.credited).toFixed(2),
         outstanding: new Prisma.Decimal(row.outstanding).toFixed(2),
+      }));
+    });
+  }
+  /**
+   * What was bought in a window, one row per supplier and product.
+   *
+   * This is the purchase side of the takings report: not what is owed, but what came in and what it cost. It reads
+   * the invoice lines, so an order that has not been invoiced is not here, and it is gross of credit notes, because
+   * a register records the buying and the credit note is the correction of it, kept in its own table.
+   *
+   * The invoice date is a DATE column, so both ends of the window are turned into whole Cairo days before the
+   * comparison; comparing a date with an instant truncates the instant and shifts the window by a day.
+   */
+  async purchases(tenantId: string, query: unknown): Promise<PurchaseRegisterView[]> {
+    const parsed = parseDateWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = parsed.from ?? startOfDay(addDays(today, -29), DISPLAY_TIME_ZONE);
+    const until = parsed.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+    const fromDay = localDateText(from, DISPLAY_TIME_ZONE);
+    const untilDay = localDateText(new Date(until.getTime() - 1), DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<
+        {
+          supplier_id: string;
+          supplier_name: string;
+          product_id: string;
+          product_name: string;
+          invoice_count: number;
+          quantity: string;
+          amount: string;
+        }[]
+      >`
+        SELECT s.id AS supplier_id,
+               s.name AS supplier_name,
+               p.id AS product_id,
+               p.name AS product_name,
+               count(DISTINCT i.id)::int AS invoice_count,
+               coalesce(sum(l.quantity), 0)::text AS quantity,
+               coalesce(sum(l.line_total), 0)::text AS amount
+        FROM purchase_invoice_line l
+        JOIN purchase_invoice i ON i.id = l.purchase_invoice_id
+        JOIN supplier s ON s.id = i.supplier_id
+        JOIN product p ON p.id = l.product_id
+        WHERE l.tenant_id = ${tenantId}::uuid
+          AND i.tenant_id = ${tenantId}::uuid
+          AND i.invoice_date >= ${fromDay}::date
+          AND i.invoice_date <= ${untilDay}::date
+        GROUP BY s.id, s.name, p.id, p.name
+        ORDER BY sum(l.line_total) DESC, s.name ASC, p.name ASC
+      `;
+
+      return rows.map((row) => ({
+        supplierId: row.supplier_id,
+        supplierName: row.supplier_name,
+        productId: row.product_id,
+        productName: row.product_name,
+        invoiceCount: Number(row.invoice_count),
+        quantity: new Prisma.Decimal(row.quantity).toFixed(3),
+        amount: new Prisma.Decimal(row.amount).toFixed(2),
+        from,
+        until,
       }));
     });
   }

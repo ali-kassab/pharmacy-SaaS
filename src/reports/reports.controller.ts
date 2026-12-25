@@ -4,6 +4,7 @@ import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-c
 import {
   BranchPerformanceView,
   DailyReportView,
+  PurchaseRegisterView,
   ReportsService,
   SupplierPayablesView,
 } from './reports.service';
@@ -45,5 +46,13 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: SupplierPayablesView[] }> {
     return { data: await this.reports.payables(this.context(request).tenantId, query) };
+  }
+  /** What was bought in a window, one row per supplier and product, largest first. */
+  @Get('purchases')
+  async purchases(
+    @Req() request: RequestWithTenantContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: PurchaseRegisterView[] }> {
+    return { data: await this.reports.purchases(this.context(request).tenantId, query) };
   }
 }

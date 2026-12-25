@@ -209,4 +209,67 @@ describe('ReportsService', () => {
       expect(await service.payables(TENANT, {})).toEqual([]);
     });
   });
+
+  describe('purchases', () => {
+    it('returns the money and the quantity as strings, and the counts as numbers', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        {
+          supplier_id: 'supplier-1',
+          supplier_name: 'Nile',
+          product_id: 'product-1',
+          product_name: 'Panadol',
+          invoice_count: 2,
+          quantity: '15.000000000000',
+          amount: '300.000000000000',
+        },
+      ]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      const rows = await service.purchases(TENANT, {});
+
+      expect(rows[0]).toMatchObject({
+        supplierId: 'supplier-1',
+        supplierName: 'Nile',
+        productId: 'product-1',
+        productName: 'Panadol',
+        invoiceCount: 2,
+        quantity: '15.000',
+        amount: '300.00',
+      });
+    });
+
+    it('covers the last thirty Cairo days by default, as whole days', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      await service.purchases(TENANT, {});
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      const fromDay = values[2] as string;
+      const untilDay = values[3] as string;
+      expect(fromDay).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+      expect(untilDay).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+      const days =
+        (new Date(untilDay + 'T00:00:00Z').getTime() - new Date(fromDay + 'T00:00:00Z').getTime()) /
+        86400000;
+      expect(days).toBe(29);
+    });
+
+    it('uses the window the caller gave, as whole days', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      await service.purchases(TENANT, { from: '2026-12-01', to: '2026-12-31' });
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      expect(values[2]).toBe('2026-12-01');
+      expect(values[3]).toBe('2026-12-31');
+    });
+
+    it('returns nothing when nothing was bought', async () => {
+      const service = serviceWith(baseTx({ $queryRaw: jest.fn().mockResolvedValue([]) }));
+
+      expect(await service.purchases(TENANT, {})).toEqual([]);
+    });
+  });
 });
