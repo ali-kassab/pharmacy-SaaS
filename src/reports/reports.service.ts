@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE, parseDateWindow } from '../common/date-window';
 import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
@@ -11,6 +11,29 @@ export interface DailyReportView {
   gross: string;
   discounts: string;
   net: string;
+}
+
+export interface SupplierStatementEntryView {
+  date: Date;
+  kind: 'invoice' | 'credit_note' | 'payment';
+  reference: string;
+  description: string | null;
+  /** What the supplier billed, when this entry is an invoice. */
+  debit: string | null;
+  /** What the pharmacy paid or was credited, when this entry is a payment or a credit note. */
+  credit: string | null;
+  /** What was owed after this entry, within the window. */
+  balance: string;
+}
+
+export interface SupplierStatementView {
+  supplierId: string;
+  supplierName: string;
+  from: Date | null;
+  until: Date | null;
+  openingBalance: string;
+  closingBalance: string;
+  entries: SupplierStatementEntryView[];
 }
 
 export interface PurchaseRegisterView {
@@ -287,6 +310,167 @@ export class ReportsService {
         from,
         until,
       }));
+    });
+  }
+
+  /**
+   * One supplier's account, in date order: what they billed, what was paid, what was credited, and the balance
+   * after each line. This is the page a pharmacy sends a supplier when the two disagree about what is owed.
+   *
+   * It counts money on the day it moved, allocated or not, because a supplier's own ledger does: a payment received
+   * is a payment received whether or not the pharmacy has matched it to an invoice. That is why the closing balance
+   * can sit below the payables reading while a payment waits for its paperwork, and the difference is exactly the
+   * unallocated total on the payments.
+   *
+   * With no window it covers everything, and the opening balance is zero. With a window, the opening balance is the
+   * net of everything before it, so the running balance still means something on a short statement.
+   */
+  async supplierStatement(
+    tenantId: string,
+    supplierId: string,
+    query: unknown,
+  ): Promise<SupplierStatementView> {
+    const window = parseDateWindow(query);
+    const fromDay = window.from ? localDateText(window.from, DISPLAY_TIME_ZONE) : null;
+    const untilDay = window.until
+      ? localDateText(new Date(window.until.getTime() - 1), DISPLAY_TIME_ZONE)
+      : null;
+    const dayStart = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const supplier = await tx.supplier.findFirst({
+        where: { id: supplierId, tenantId },
+        select: { id: true, name: true },
+      });
+      if (!supplier) {
+        throw new NotFoundException('Supplier not found');
+      }
+
+      // Every one of the three columns is a DATE, so the window is a set of whole days and nothing else.
+      const dayFilter: Prisma.DateTimeFilter = {};
+      if (fromDay) {
+        dayFilter.gte = dayStart(fromDay);
+      }
+      if (untilDay) {
+        dayFilter.lte = dayStart(untilDay);
+      }
+      const inWindow = fromDay !== null || untilDay !== null;
+
+      const invoices = await tx.purchaseInvoice.findMany({
+        where: { tenantId, supplierId, ...(inWindow ? { invoiceDate: dayFilter } : {}) },
+        select: { id: true, invoiceNumber: true, invoiceDate: true, total: true, createdAt: true },
+      });
+      const payments = await tx.supplierPayment.findMany({
+        where: { tenantId, supplierId, ...(inWindow ? { paidOn: dayFilter } : {}) },
+        select: {
+          id: true,
+          paidOn: true,
+          amount: true,
+          method: true,
+          reference: true,
+          note: true,
+          createdAt: true,
+        },
+      });
+      const creditNotes = await tx.purchaseCreditNote.findMany({
+        where: { tenantId, supplierId, ...(inWindow ? { issuedOn: dayFilter } : {}) },
+        select: {
+          id: true,
+          creditNumber: true,
+          issuedOn: true,
+          amount: true,
+          reason: true,
+          createdAt: true,
+        },
+      });
+
+      let opening = new Prisma.Decimal(0);
+      if (fromDay) {
+        const before = dayStart(fromDay);
+        const [billedBefore, paidBefore, creditedBefore] = await Promise.all([
+          tx.purchaseInvoice.aggregate({
+            where: { tenantId, supplierId, invoiceDate: { lt: before } },
+            _sum: { total: true },
+          }),
+          tx.supplierPayment.aggregate({
+            where: { tenantId, supplierId, paidOn: { lt: before } },
+            _sum: { amount: true },
+          }),
+          tx.purchaseCreditNote.aggregate({
+            where: { tenantId, supplierId, issuedOn: { lt: before } },
+            _sum: { amount: true },
+          }),
+        ]);
+        opening = (billedBefore._sum.total ?? new Prisma.Decimal(0))
+          .minus(paidBefore._sum.amount ?? new Prisma.Decimal(0))
+          .minus(creditedBefore._sum.amount ?? new Prisma.Decimal(0));
+      }
+
+      const order = { invoice: 0, credit_note: 1, payment: 2 } as const;
+      const entries = [
+        ...invoices.map((row) => ({
+          date: row.invoiceDate,
+          createdAt: row.createdAt,
+          kind: 'invoice' as const,
+          reference: row.invoiceNumber,
+          description: null,
+          debit: row.total,
+          credit: new Prisma.Decimal(0),
+        })),
+        ...creditNotes.map((row) => ({
+          date: row.issuedOn,
+          createdAt: row.createdAt,
+          kind: 'credit_note' as const,
+          reference: row.creditNumber,
+          description: row.reason,
+          debit: new Prisma.Decimal(0),
+          credit: row.amount,
+        })),
+        ...payments.map((row) => ({
+          date: row.paidOn,
+          createdAt: row.createdAt,
+          kind: 'payment' as const,
+          reference: row.reference ?? row.method,
+          description: row.note ?? row.method,
+          debit: new Prisma.Decimal(0),
+          credit: row.amount,
+        })),
+      ].sort((left, right) => {
+        const byDay = left.date.getTime() - right.date.getTime();
+        if (byDay !== 0) {
+          return byDay;
+        }
+        const byKind = order[left.kind] - order[right.kind];
+        if (byKind !== 0) {
+          return byKind;
+        }
+        const byCreated = left.createdAt.getTime() - right.createdAt.getTime();
+        return byCreated !== 0 ? byCreated : left.reference.localeCompare(right.reference);
+      });
+
+      let balance = opening;
+      const lines: SupplierStatementEntryView[] = entries.map((entry) => {
+        balance = balance.plus(entry.debit).minus(entry.credit);
+        return {
+          date: entry.date,
+          kind: entry.kind,
+          reference: entry.reference,
+          description: entry.description,
+          debit: entry.kind === 'invoice' ? entry.debit.toFixed(2) : null,
+          credit: entry.kind === 'invoice' ? null : entry.credit.toFixed(2),
+          balance: balance.toFixed(2),
+        };
+      });
+
+      return {
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        from: window.from ?? null,
+        until: window.until ?? null,
+        openingBalance: opening.toFixed(2),
+        closingBalance: balance.toFixed(2),
+        entries: lines,
+      };
     });
   }
 }

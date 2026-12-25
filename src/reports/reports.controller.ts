@@ -1,5 +1,5 @@
-import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
-import { TenantContext } from '../tenant/tenant-context';
+import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
   BranchPerformanceView,
@@ -7,6 +7,7 @@ import {
   PurchaseRegisterView,
   ReportsService,
   SupplierPayablesView,
+  SupplierStatementView,
 } from './reports.service';
 
 /** Readings over the pharmacy's own records. */
@@ -54,5 +55,20 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: PurchaseRegisterView[] }> {
     return { data: await this.reports.purchases(this.context(request).tenantId, query) };
+  }
+
+  /** One supplier's account in date order, with a running balance. */
+  @Get('suppliers/:id/statement')
+  async supplierStatement(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: SupplierStatementView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    return {
+      data: await this.reports.supplierStatement(this.context(request).tenantId, id, query),
+    };
   }
 }

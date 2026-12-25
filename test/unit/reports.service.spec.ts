@@ -272,4 +272,152 @@ describe('ReportsService', () => {
       expect(await service.purchases(TENANT, {})).toEqual([]);
     });
   });
+
+  describe('supplierStatement', () => {
+    const SUPPLIER = '33333333-3333-7333-8333-333333333333';
+
+    function statementTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        supplier: { findFirst: jest.fn().mockResolvedValue({ id: SUPPLIER, name: 'Nile' }) },
+        purchaseInvoice: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'invoice-1',
+              invoiceNumber: 'INV-1',
+              invoiceDate: new Date('2026-12-10T00:00:00.000Z'),
+              total: new Prisma.Decimal('200.00'),
+              createdAt: new Date('2026-12-10T09:00:00Z'),
+            },
+            {
+              id: 'invoice-2',
+              invoiceNumber: 'INV-2',
+              invoiceDate: new Date('2026-12-20T00:00:00.000Z'),
+              total: new Prisma.Decimal('100.00'),
+              createdAt: new Date('2026-12-20T09:00:00Z'),
+            },
+          ]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { total: null } }),
+        },
+        supplierPayment: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'payment-1',
+              paidOn: new Date('2026-12-10T00:00:00.000Z'),
+              amount: new Prisma.Decimal('50.00'),
+              method: 'cash',
+              reference: 'RCPT-1',
+              note: null,
+              createdAt: new Date('2026-12-10T11:00:00Z'),
+            },
+          ]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+        },
+        purchaseCreditNote: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'credit-1',
+              creditNumber: 'CN-1',
+              issuedOn: new Date('2026-12-15T00:00:00.000Z'),
+              amount: new Prisma.Decimal('25.00'),
+              reason: 'damaged',
+              createdAt: new Date('2026-12-15T09:00:00Z'),
+            },
+          ]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: null } }),
+        },
+        ...overrides,
+      });
+    }
+
+    it('lists invoices, credits and payments in date order with a running balance', async () => {
+      const service = serviceWith(statementTx());
+
+      const statement = await service.supplierStatement(TENANT, SUPPLIER, {});
+
+      expect(statement.openingBalance).toBe('0.00');
+      expect(statement.closingBalance).toBe('225.00');
+      expect(statement.entries.map((entry) => entry.reference)).toEqual([
+        'INV-1',
+        'RCPT-1',
+        'CN-1',
+        'INV-2',
+      ]);
+      expect(statement.entries.map((entry) => entry.balance)).toEqual([
+        '200.00',
+        '150.00',
+        '125.00',
+        '225.00',
+      ]);
+      expect(statement.entries[0]).toMatchObject({
+        kind: 'invoice',
+        debit: '200.00',
+        credit: null,
+      });
+      expect(statement.entries[1]).toMatchObject({
+        kind: 'payment',
+        debit: null,
+        credit: '50.00',
+        description: 'cash',
+      });
+      expect(statement.entries[2]).toMatchObject({
+        kind: 'credit_note',
+        credit: '25.00',
+        description: 'damaged',
+      });
+    });
+
+    it('carries what happened before the window into the opening balance', async () => {
+      const tx = statementTx({
+        purchaseInvoice: {
+          findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { total: new Prisma.Decimal('500.00') } }),
+        },
+        supplierPayment: {
+          findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest
+            .fn()
+            .mockResolvedValue({ _sum: { amount: new Prisma.Decimal('200.00') } }),
+        },
+        purchaseCreditNote: {
+          findMany: jest.fn().mockResolvedValue([]),
+          aggregate: jest.fn().mockResolvedValue({ _sum: { amount: new Prisma.Decimal('50.00') } }),
+        },
+      });
+      const service = serviceWith(tx);
+
+      const statement = await service.supplierStatement(TENANT, SUPPLIER, {
+        from: '2026-12-01',
+        to: '2026-12-31',
+      });
+
+      expect(statement.openingBalance).toBe('250.00');
+      expect(statement.closingBalance).toBe('250.00');
+      expect(statement.entries).toEqual([]);
+      const invoiceQuery = (
+        tx as unknown as {
+          purchaseInvoice: { findMany: jest.Mock };
+        }
+      ).purchaseInvoice.findMany;
+      expect(invoiceQuery).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            invoiceDate: {
+              gte: new Date('2026-12-01T00:00:00.000Z'),
+              lte: new Date('2026-12-31T00:00:00.000Z'),
+            },
+          }),
+        }),
+      );
+    });
+
+    it('refuses a supplier that is not in this pharmacy', async () => {
+      const service = serviceWith(
+        statementTx({ supplier: { findFirst: jest.fn().mockResolvedValue(null) } }),
+      );
+
+      await expect(service.supplierStatement(TENANT, SUPPLIER, {})).rejects.toThrow(
+        'Supplier not found',
+      );
+    });
+  });
 });

@@ -4079,3 +4079,81 @@ entry. No migration, no dependency, no change to an existing reading.
 answer. T-050 should move to the next unfinished area the specification approves, and the smallest one is the
 supplier statement: one supplier, their invoices, payments and credit notes in date order with a running balance,
 which is what a pharmacy sends a supplier when the two disagree. It needs no decision from the owner.
+
+## Cycle 51: 25 December 2026, 11:04-11:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-050, the supplier statement
+
+**Why this task.** The payables reading of cycle 47 gives one number per supplier, and a number is not an argument.
+When a pharmacy and a supplier disagree about what is owed, the pharmacy needs the account in date order: what was
+billed, what was credited, what was paid, and what the balance was after each line. That is the page that settles
+the disagreement, and it is the last piece of purchasing that needs no decision from the owner.
+
+**Scope completed:** `GET /reports/suppliers/:id/statement`, one supplier's account in date order with a running
+balance, optionally over a window.
+
+Each entry is an invoice (a debit), a credit note or a payment (a credit), with its reference, a short description
+from the record itself, and the balance after it. Entries sort by day, and within a day an invoice comes before a
+credit note and a payment, so a bill reads before the money that answers it. With no window the statement covers
+everything and the opening balance is zero; with a window, the opening balance is the net of everything before it,
+so the running balance still means something on a short statement.
+
+The statement counts money on the day it moved, allocated or not, because a supplier's own ledger does: a payment
+received is a payment received whether or not the pharmacy has matched it to an invoice. That is why the closing
+balance can sit below the payables reading while a payment waits for its paperwork, and the difference is exactly
+the unallocated total on the payments, which is visible on each payment.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `SupplierStatementView`, `SupplierStatementEntryView` and `supplierStatement`.
+- `src/reports/reports.controller.ts`: `GET /reports/suppliers/:id/statement`, with the id checked as a UUID.
+- `test/unit/reports.service.spec.ts`: 3 tests.
+- `test/integration/reports-supplier-statement.spec.ts`: 6 tests.
+
+**Acceptance evidence:**
+
+| Check                                                  | Result                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------- |
+| The account reads in date order across all three kinds | invoice, credit note, invoice, payment, payment         |
+| The running balance is right after every line          | `200.00`, `170.00`, `270.00`, `120.00`, `100.00`        |
+| An invoice is a debit and the rest are credits         | `200.00` debit; `30.00` and `150.00` credit             |
+| A credit note carries its reason                       | "two boxes damaged"                                     |
+| An unallocated payment is counted on the day it moved  | `20.00` cash on its day, matched to nothing             |
+| A window carries what came before it into the opening  | opening `200.00`, closing `100.00` on a December window |
+| Another supplier's account holds none of this          | Empty entries, `0.00` closing                           |
+| A supplier outside the pharmacy is refused             | `404`, and `400` "id must be a UUID" for a malformed id |
+| Another pharmacy cannot read the statement             | `404`                                                   |
+| Checks green                                           | See below                                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 346 tests passed |
+| `npm run test:integration` | 32 suites, 297 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this
+entry. No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The statement and the payables reading can differ by the unallocated money**, by design and with the reason
+   written here. Someone reading both screens has to know that; the payment view carries the unallocated figure that
+   explains the gap, and a note in the API document would help when the front end is built.
+2. **It has no opening-balance line in the entries.** The opening figure is a field on the response rather than a
+   row, so a printed statement shows it as a header rather than as the first line of the account.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits, and the statement
+   reads invoices rather than stock.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** purchasing now has its record, its readings and its statement, and everything left in it waits on the
+batch answer. T-051 takes the sales side the same way: what sold in a window, one row per product, quantity and
+money, which is the mirror of the purchase register and the reading a pharmacy actually looks at every week. It
+needs no decision from the owner.
