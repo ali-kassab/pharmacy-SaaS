@@ -4370,3 +4370,70 @@ this entry. No migration, no dependency, no change to an existing reading.
 **Next task:** T-054, what is running low: the products at a branch whose shelf is at or below a threshold the caller
 names, which is the reading a buyer works from. The threshold is a query parameter rather than a stored column,
 because a reorder level per product is a business rule the owner has not set and this cycle will not invent one.
+
+## Cycle 55: 25 December 2026, 23:07-23:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-054, what is running low
+
+**Why this task.** The stock list of cycle 32 shows every product's quantity, which is the wrong shape for the
+question a buyer asks every morning: what do I have to order today. That reading needs a threshold, and the threshold
+is the caller's judgement, so it belongs in the query rather than in a column this cycle would have to invent.
+
+**Scope completed:** `GET /branches/:branchId/stock/low?threshold=...`, the products at a branch whose shelf is at or
+below the threshold, lowest first, with how much would have to arrive to reach it.
+
+The threshold is required and is a quantity with up to three decimals; nothing is assumed when the caller does not
+say what low means. A product with no stock row at this branch is not listed: never stocked here is a different fact
+from running out, and the branch's stock list is where that shows. The shortfall is computed against the threshold
+rather than stored, so the reading stays true when the threshold changes.
+
+**Files changed:**
+
+- `src/stock/stock-query.dto.ts`: `parseLowStockQuery`.
+- `src/stock/stock.service.ts`: `LowStockView` and `lowStock`.
+- `src/stock/stock.controller.ts`: `GET /low`.
+- `test/unit/stock.service.spec.ts`: 3 tests.
+- `test/integration/stock-low-module.spec.ts`: 5 tests.
+
+**Acceptance evidence:**
+
+| Check                                                     | Result                                                         |
+| --------------------------------------------------------- | -------------------------------------------------------------- |
+| Only what is at or below the threshold is listed          | `2.000` and `5.000` of three products, the `40.000` one absent |
+| The lowest comes first                                    | Panadol `2.000` before Brufen `5.000`                          |
+| The shortfall is against the threshold                    | `3.000` and `0.000` for a threshold of `5.000`                 |
+| A threshold with decimals is read as given                | `2.500` threshold, `0.500` shortfall                           |
+| A lower threshold empties the list, a higher one fills it | Nothing at `1`, all three at `40.000`                          |
+| A reading with no threshold, or a bad one, is refused     | `400` "threshold is required", `400` on "five"                 |
+| Another pharmacy cannot read the branch                   | `404`                                                          |
+| Checks green                                              | See below                                                      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 361 tests passed |
+| `npm run test:integration` | 36 suites, 322 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One query parser, one service method, one endpoint, two test files added or extended,
+this entry. No migration, no dependency.
+
+**Blockers / risks:**
+
+1. **There is no reorder level per product.** The threshold is a parameter, so two callers can ask the same branch
+   and get different answers. That is honest while the rule does not exist, and it is the owner's to set.
+2. **A product never stocked at a branch is invisible here.** It is listed in the branch's stock list once it is
+   stocked; until then the branch's catalogue is the place to see it.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-055, what was voided: the voided sales at a branch over a window, with what they were worth, when
+they were voided and by whom, which is the reading a manager looks at when a till keeps coming up short. It reads
+what cycle 53 now records, needs no decision from the owner, and it closes the loop on the void.

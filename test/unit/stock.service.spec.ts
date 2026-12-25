@@ -542,4 +542,93 @@ describe('StockService.transfer', () => {
       );
     });
   });
+
+  describe('lowStock', () => {
+    function lowTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        stockItem: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              productId: PRODUCT,
+              quantity: new Prisma.Decimal('2.000'),
+              product: { name: 'Panadol', unit: 'box' },
+            },
+            {
+              productId: 'product-2',
+              quantity: new Prisma.Decimal('5.000'),
+              product: { name: 'Brufen', unit: 'box' },
+            },
+          ]),
+          findUnique: jest.fn(),
+          create: jest.fn(),
+          update: jest.fn(),
+        },
+        ...overrides,
+      });
+    }
+
+    it('lists what is at or below the threshold, with the shortfall', async () => {
+      const tx = lowTx();
+      const service = serviceWith(tx);
+
+      const rows = await service.lowStock(TENANT, BRANCH, { threshold: '5' });
+
+      expect(rows).toEqual([
+        {
+          productId: PRODUCT,
+          productName: 'Panadol',
+          unit: 'box',
+          quantity: '2.000',
+          threshold: '5.000',
+          shortfall: '3.000',
+        },
+        {
+          productId: 'product-2',
+          productName: 'Brufen',
+          unit: 'box',
+          quantity: '5.000',
+          threshold: '5.000',
+          shortfall: '0.000',
+        },
+      ]);
+      const calls = tx as unknown as { stockItem: { findMany: jest.Mock } };
+      expect(calls.stockItem.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            tenantId: TENANT,
+            branchId: BRANCH,
+            quantity: { lte: new Prisma.Decimal('5') },
+          },
+          orderBy: [{ quantity: 'asc' }, { product: { name: 'asc' } }],
+        }),
+      );
+    });
+
+    it('takes the threshold with decimals', async () => {
+      const service = serviceWith(lowTx());
+
+      const rows = await service.lowStock(TENANT, BRANCH, { threshold: '2.500' });
+
+      expect(rows[0].threshold).toBe('2.500');
+      expect(rows[0].shortfall).toBe('0.500');
+    });
+
+    it('refuses a reading with no threshold, or one that is not a quantity', async () => {
+      const service = serviceWith(lowTx());
+
+      const missing = service.lowStock(TENANT, BRANCH, {});
+      await expect(missing).rejects.toBeInstanceOf(BadRequestException);
+      await missing.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({ message: ['threshold is required'] });
+      });
+
+      const bad = service.lowStock(TENANT, BRANCH, { threshold: 'five' });
+      await expect(bad).rejects.toBeInstanceOf(BadRequestException);
+      await bad.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({
+          message: ['threshold must be a quantity with at most three decimals'],
+        });
+      });
+    });
+  });
 });

@@ -75,3 +75,36 @@ export function parseLedgerQuery(input: unknown): LedgerQuery {
 
   return { ...window, limit, productId: text };
 }
+
+export interface LowStockQuery {
+  threshold: string;
+  limit: number;
+}
+
+/**
+ * Reads the query of the low-stock reading: the threshold is required, because what counts as low is the caller's
+ * judgement and not a rule this API should invent, and the page size is optional.
+ */
+export function parseLowStockQuery(input: unknown): LowStockQuery {
+  const query = asQuery(input);
+  const problems: string[] = [];
+
+  const limit = parseLimit(query.limit, 100, 500, problems);
+
+  const rawThreshold = query.threshold;
+  const text = typeof rawThreshold === 'string' ? rawThreshold.trim() : '';
+  let threshold: string | undefined;
+  if (text === '') {
+    problems.push('threshold is required');
+  } else if (!/^\d{1,9}(\.\d{1,3})?$/.test(text)) {
+    problems.push('threshold must be a quantity with at most three decimals');
+  } else {
+    threshold = text;
+  }
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  return { threshold: threshold as string, limit };
+}

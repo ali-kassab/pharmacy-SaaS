@@ -4,7 +4,7 @@ import { DISPLAY_TIME_ZONE } from '../common/date-window';
 import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseBatchesQuery } from './batches-query.dto';
-import { parseLedgerQuery, parseMovementsQuery } from './stock-query.dto';
+import { parseLedgerQuery, parseLowStockQuery, parseMovementsQuery } from './stock-query.dto';
 import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
 
 export interface BatchView {
@@ -52,6 +52,16 @@ export interface MovementView {
   referenceType: string | null;
   referenceId: string | null;
   createdAt: Date;
+}
+
+export interface LowStockView {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: string;
+  threshold: string;
+  /** How much would have to arrive to reach the threshold. */
+  shortfall: string;
 }
 
 export interface StockView {
@@ -538,6 +548,44 @@ export class StockService {
         truncated,
         entries,
       };
+    });
+  }
+
+  /**
+   * What is running low at a branch: the products whose shelf is at or below a threshold the caller names.
+   *
+   * The threshold is a query parameter rather than a column, because a reorder level per product is a business rule
+   * the owner has not set. A product with no stock row at this branch is not listed: it has never been stocked here,
+   * which is a different fact from running out, and the branch's stock list is where that shows.
+   */
+  async lowStock(tenantId: string, branchId: string, query: unknown): Promise<LowStockView[]> {
+    const { threshold, limit } = parseLowStockQuery(query);
+    const ceiling = new Prisma.Decimal(threshold);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const rows = await tx.stockItem.findMany({
+        where: { tenantId, branchId, quantity: { lte: ceiling } },
+        orderBy: [{ quantity: 'asc' }, { product: { name: 'asc' } }],
+        take: limit,
+        select: {
+          productId: true,
+          quantity: true,
+          product: { select: { name: true, unit: true } },
+        },
+      });
+
+      return rows.map((row) => ({
+        productId: row.productId,
+        productName: row.product.name,
+        unit: row.product.unit,
+        quantity: row.quantity.toFixed(3),
+        threshold: ceiling.toFixed(3),
+        shortfall: Prisma.Decimal.max(ceiling.minus(row.quantity), new Prisma.Decimal(0)).toFixed(
+          3,
+        ),
+      }));
     });
   }
 }
