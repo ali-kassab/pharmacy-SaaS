@@ -13,6 +13,17 @@ export interface DailyReportView {
   net: string;
 }
 
+export interface CashierPerformanceView {
+  userId: string | null;
+  userName: string | null;
+  saleCount: number;
+  gross: string;
+  discounts: string;
+  net: string;
+  from: Date;
+  until: Date;
+}
+
 export interface SoldProductView {
   productId: string;
   productName: string;
@@ -531,6 +542,60 @@ export class ReportsService {
         saleCount: Number(row.sale_count),
         quantity: new Prisma.Decimal(row.quantity).toFixed(3),
         amount: new Prisma.Decimal(row.amount).toFixed(2),
+        from,
+        until,
+      }));
+    });
+  }
+
+  /**
+   * Who took what in a window, one row per user who recorded a sale.
+   *
+   * This is the reading a shift handover and a commission argument both need, and it reads the user the sale already
+   * records rather than a new column. A sale with no recorded user is kept as a row with no name: dropping it would
+   * make the rows add up to less than the day's takings, and money that vanishes from a report is worse than money
+   * with no name on it.
+   */
+  async cashiers(tenantId: string, query: unknown): Promise<CashierPerformanceView[]> {
+    const parsed = parseDateWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = parsed.from ?? startOfDay(addDays(today, -29), DISPLAY_TIME_ZONE);
+    const until = parsed.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<
+        {
+          user_id: string | null;
+          user_name: string | null;
+          sale_count: number;
+          gross: string;
+          discounts: string;
+          net: string;
+        }[]
+      >`
+        SELECT u.id AS user_id,
+               u.full_name AS user_name,
+               count(*)::int AS sale_count,
+               coalesce(sum(s.subtotal), 0)::text AS gross,
+               coalesce(sum(s.discount_total), 0)::text AS discounts,
+               coalesce(sum(s.total), 0)::text AS net
+        FROM sale s
+        LEFT JOIN "user" u ON u.id = s.created_by
+        WHERE s.tenant_id = ${tenantId}::uuid
+          AND s.status = 'COMPLETED'
+          AND s.created_at >= ${from}
+          AND s.created_at < ${until}
+        GROUP BY u.id, u.full_name
+        ORDER BY sum(s.total) DESC, u.full_name ASC NULLS LAST
+      `;
+
+      return rows.map((row) => ({
+        userId: row.user_id,
+        userName: row.user_name,
+        saleCount: Number(row.sale_count),
+        gross: new Prisma.Decimal(row.gross).toFixed(2),
+        discounts: new Prisma.Decimal(row.discounts).toFixed(2),
+        net: new Prisma.Decimal(row.net).toFixed(2),
         from,
         until,
       }));

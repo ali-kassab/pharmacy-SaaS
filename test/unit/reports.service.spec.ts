@@ -469,4 +469,53 @@ describe('ReportsService', () => {
       expect((values[3] as Date).toISOString()).toBe('2026-12-31T22:00:00.000Z');
     });
   });
+
+  describe('cashiers', () => {
+    it('returns one row per user with the money as strings', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([
+        {
+          user_id: 'user-1',
+          user_name: 'Mona Hassan',
+          sale_count: 4,
+          gross: '400.00',
+          discounts: '10.00',
+          net: '390.00',
+        },
+        {
+          user_id: null,
+          user_name: null,
+          sale_count: 1,
+          gross: '20.00',
+          discounts: '0.00',
+          net: '20.00',
+        },
+      ]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      const rows = await service.cashiers(TENANT, {});
+
+      expect(rows[0]).toMatchObject({
+        userId: 'user-1',
+        userName: 'Mona Hassan',
+        saleCount: 4,
+        gross: '400.00',
+        discounts: '10.00',
+        net: '390.00',
+      });
+      // A sale with no recorded user is kept rather than dropped, so the rows add up to the day.
+      expect(rows[1]).toMatchObject({ userId: null, userName: null, net: '20.00' });
+    });
+
+    it('covers the last thirty Cairo days by default', async () => {
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const service = serviceWith(baseTx({ $queryRaw: queryRaw }));
+
+      await service.cashiers(TENANT, {});
+
+      const values = queryRaw.mock.calls[0].slice(1) as unknown[];
+      const from = values[1] as Date;
+      const until = values[2] as Date;
+      expect((until.getTime() - from.getTime()) / 86400000).toBe(30);
+    });
+  });
 });

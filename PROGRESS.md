@@ -4566,3 +4566,68 @@ dependency, no change to an existing reading.
 
 **Next task:** T-057, who sold what: the takings per user over a window, which is the reading a shift handover and a
 commission argument both need. The sale already records who made it, so this needs no decision from the owner.
+
+## Cycle 58: 26 December 2026, 08:09-08:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-057, who sold what
+
+**Why this task.** The takings are already readable per day, per branch and per product, and none of those answers the
+question a shift handover asks: who was on the till and what did they take. The sale records the user who made it, so
+the reading needed no new column and no decision from the owner.
+
+**Scope completed:** `GET /reports/cashiers`, the takings per user over a window: sale count, gross, discounts and
+net, largest net first, with the window defaulting to the last thirty Cairo days.
+
+Voided sales are left out, the same as everywhere else. A sale with no recorded user is kept as a row with no name
+rather than dropped: rows that add up to less than the day's takings are worse than a row with no name on it, and the
+reader can see the gap instead of the total quietly shrinking.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `CashierPerformanceView` and `cashiers`.
+- `src/reports/reports.controller.ts`: `GET /cashiers`.
+- `test/unit/reports.service.spec.ts`: 2 tests.
+- `test/integration/reports-cashiers.spec.ts`: 6 tests.
+
+**Acceptance evidence:**
+
+| Check                                      | Result                                                    |
+| ------------------------------------------ | --------------------------------------------------------- |
+| One row per user who recorded a sale       | Mona Hassan `2` sales `109.40`, Omar Ali `1` sale `54.70` |
+| The largest net comes first                | `109.40` before `54.70`                                   |
+| A voided sale leaves the takings           | Omar still `1` sale after his second was voided           |
+| A sale with no recorded user is kept       | A null-name row, covered by the unit test                 |
+| A window is honoured                       | Nothing in a 2020 window                                  |
+| No window means the last thirty Cairo days | Both rows present                                         |
+| Another pharmacy sees nothing              | Empty list                                                |
+| Checks green                               | See below                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 370 tests passed |
+| `npm run test:integration` | 39 suites, 338 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this entry.
+No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **A sale has no tender, so this is takings, not cash in the drawer.** A card sale and a cash sale are the same
+   number here until counter payments are built.
+2. **The user is the account that recorded the sale, not the person standing at the till.** That is what the record
+   holds; a shift with one shared login would show one name.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-058, the branch day close: one reading per branch per day that gathers what the day took, what was
+voided, and how many stock movements it wrote, which is the page a pharmacist looks at when the till is counted. It
+reads what is already recorded and needs no decision from the owner.

@@ -3,6 +3,7 @@ import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
   BranchPerformanceView,
+  CashierPerformanceView,
   DailyReportView,
   PurchaseRegisterView,
   ReportsService,
@@ -80,5 +81,14 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: SoldProductView[] }> {
     return { data: await this.reports.soldProducts(this.context(request).tenantId, query) };
+  }
+
+  /** Who took what in a window, largest first. */
+  @Get('cashiers')
+  async cashiers(
+    @Req() request: RequestWithTenantContext,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: CashierPerformanceView[] }> {
+    return { data: await this.reports.cashiers(this.context(request).tenantId, query) };
   }
 }
