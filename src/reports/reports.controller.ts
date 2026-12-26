@@ -5,6 +5,7 @@ import {
   BranchPerformanceView,
   CashierPerformanceView,
   DailyReportView,
+  DayCloseView,
   PurchaseRegisterView,
   ReportsService,
   SoldProductView,
@@ -90,5 +91,18 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: CashierPerformanceView[] }> {
     return { data: await this.reports.cashiers(this.context(request).tenantId, query) };
+  }
+
+  /** One branch's day, gathered for the moment the till is counted. */
+  @Get('branches/:id/day-close')
+  async dayClose(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: DayCloseView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    return { data: await this.reports.dayClose(this.context(request).tenantId, id, query) };
   }
 }

@@ -4631,3 +4631,73 @@ No migration, no dependency, no change to an existing reading.
 **Next task:** T-058, the branch day close: one reading per branch per day that gathers what the day took, what was
 voided, and how many stock movements it wrote, which is the page a pharmacist looks at when the till is counted. It
 reads what is already recorded and needs no decision from the owner.
+
+## Cycle 59: 26 December 2026, 11:10-11:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-058, the branch day close
+
+**Why this task.** A pharmacy counts the till at the end of a shift, and until this cycle that moment had to be
+assembled from four readings: the day's takings, the voided sales, the cashier split and the stock movements. One
+reading that gathers them is what someone standing at the counter with the drawer open actually needs.
+
+**Scope completed:** `GET /reports/branches/:id/day-close?date=YYYY-MM-DD`, one branch's day: sale count, gross,
+discounts and net, the first and last sale of the day, how many sales were voided and what they were worth, and how
+many stock movements the day wrote.
+
+The voids are counted on the day they were performed rather than the day of the sale they corrected, because a till
+is counted at the end of a shift and a mistake made tonight belongs to tonight. That figure therefore comes from the
+audit record, which holds the act, not from the sale row, which holds only the status. The day is a Cairo day, from
+midnight to midnight, and defaults to today.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `DayCloseView` and `dayClose`.
+- `src/reports/reports.controller.ts`: `GET /branches/:id/day-close`.
+- `test/unit/reports.service.spec.ts`: 4 tests.
+- `test/integration/reports-day-close.spec.ts`: 5 tests.
+
+**Acceptance evidence:**
+
+| Check                                                  | Result                                                                 |
+| ------------------------------------------------------ | ---------------------------------------------------------------------- |
+| The day's takings                                      | One kept sale, `54.70` net                                             |
+| What was voided while the till was open                | One void worth `82.05`                                                 |
+| How much the shelf moved                               | Four movements: a receipt, two sales and a return                      |
+| The first and last sale of the day                     | Present, and null on a day with nothing                                |
+| An empty day reads as zero                             | `0` sales, `0.00`, `0` voids, `0` movements                            |
+| The day is a Cairo day                                 | Midnight to midnight, checked against `22:00Z` bounds in the unit test |
+| A date that is not a day is refused                    | `400` "date must be a calendar date like 2026-12-25"                   |
+| A branch outside the pharmacy, or a bad id, is refused | `404`, and `400` on a malformed id                                     |
+| Checks green                                           | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 374 tests passed |
+| `npm run test:integration` | 40 suites, 343 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added or extended, this entry.
+No migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **It is not a cash reconciliation, because there is no cash.** A sale has no tender, so the day close compares
+   takings to nothing; when counter payments are built this reading gets its other half.
+2. **The void figure depends on the audit entry carrying the total.** It does, because cycle 53 writes it, but a void
+   written by hand without that metadata would count as a void worth nothing.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** the readings are now complete for what the specification approves and what the owner has decided, and
+the three things left in purchasing and selling each need something from him: receiving needs the batch answer, a
+sales return needs to know how a refund is given, and counter payments need the methods he accepts. T-059 takes the
+work that needs nobody: one page in `docs/` that indexes every route the API now has, what it takes and what it
+returns, so the front end has one place to look instead of reading eight controllers.

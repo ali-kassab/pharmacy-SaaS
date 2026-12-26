@@ -13,6 +13,21 @@ export interface DailyReportView {
   net: string;
 }
 
+export interface DayCloseView {
+  branchId: string;
+  branchName: string;
+  day: string;
+  saleCount: number;
+  gross: string;
+  discounts: string;
+  net: string;
+  firstSaleAt: Date | null;
+  lastSaleAt: Date | null;
+  voidCount: number;
+  voidValue: string;
+  stockMovementCount: number;
+}
+
 export interface CashierPerformanceView {
   userId: string | null;
   userName: string | null;
@@ -599,6 +614,86 @@ export class ReportsService {
         from,
         until,
       }));
+    });
+  }
+
+  /**
+   * One branch's day, gathered for the moment the till is counted: what was taken, what was voided, and how much the
+   * shelf moved.
+   *
+   * The voids are counted on the day they were performed, not the day of the sale they corrected, because a till is
+   * counted at the end of a shift and a mistake made tonight is tonight's. That is why the void figure comes from the
+   * audit record, which holds the act, rather than from the sale row, which holds only the status.
+   *
+   * The day is a Cairo day and defaults to today.
+   */
+  async dayClose(tenantId: string, branchId: string, query: unknown): Promise<DayCloseView> {
+    const raw = (typeof query === 'object' && query !== null ? query : {}) as Record<
+      string,
+      unknown
+    >;
+    const rawDay = typeof raw.date === 'string' ? raw.date.trim() : '';
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const day = rawDay === '' ? today : rawDay;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(new Date(`${day}T00:00:00Z`).getTime())) {
+      throw new BadRequestException(['date must be a calendar date like 2026-12-25']);
+    }
+
+    const from = startOfDay(day, DISPLAY_TIME_ZONE);
+    const until = startOfNextDay(day, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId },
+        select: { id: true, name: true },
+      });
+      if (!branch) {
+        throw new NotFoundException('Branch not found');
+      }
+
+      const sales = await tx.sale.aggregate({
+        where: { tenantId, branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
+        _count: { _all: true },
+        _sum: { subtotal: true, discountTotal: true, total: true },
+        _min: { createdAt: true },
+        _max: { createdAt: true },
+      });
+
+      const voids = await tx.auditLog.findMany({
+        where: {
+          tenantId,
+          branchId,
+          action: 'sale.voided',
+          createdAt: { gte: from, lt: until },
+        },
+        select: { metadata: true },
+      });
+      const voidValue = voids.reduce((running, entry) => {
+        const metadata = entry.metadata as { total?: string } | null;
+        const total = metadata?.total;
+        return typeof total === 'string' ? running.plus(new Prisma.Decimal(total)) : running;
+      }, new Prisma.Decimal(0));
+
+      const movements = await tx.stockMovement.count({
+        where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
+      });
+
+      const zero = new Prisma.Decimal(0);
+
+      return {
+        branchId: branch.id,
+        branchName: branch.name,
+        day,
+        saleCount: sales._count._all,
+        gross: (sales._sum.subtotal ?? zero).toFixed(2),
+        discounts: (sales._sum.discountTotal ?? zero).toFixed(2),
+        net: (sales._sum.total ?? zero).toFixed(2),
+        firstSaleAt: sales._min.createdAt ?? null,
+        lastSaleAt: sales._max.createdAt ?? null,
+        voidCount: voids.length,
+        voidValue: voidValue.toFixed(2),
+        stockMovementCount: movements,
+      };
     });
   }
 }

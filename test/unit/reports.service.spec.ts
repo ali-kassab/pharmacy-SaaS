@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ReportsService } from '../../src/reports/reports.service';
 import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
@@ -516,6 +516,98 @@ describe('ReportsService', () => {
       const from = values[1] as Date;
       const until = values[2] as Date;
       expect((until.getTime() - from.getTime()) / 86400000).toBe(30);
+    });
+  });
+
+  describe('dayClose', () => {
+    const BRANCH = '22222222-2222-7222-8222-222222222222';
+
+    function closeTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH, name: 'Main' }) },
+        sale: {
+          aggregate: jest.fn().mockResolvedValue({
+            _count: { _all: 3 },
+            _sum: {
+              subtotal: new Prisma.Decimal('300.00'),
+              discountTotal: new Prisma.Decimal('10.00'),
+              total: new Prisma.Decimal('290.00'),
+            },
+            _min: { createdAt: new Date('2026-12-25T07:00:00Z') },
+            _max: { createdAt: new Date('2026-12-25T18:00:00Z') },
+          }),
+          groupBy: jest.fn(),
+        },
+        auditLog: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([
+              { metadata: { total: '82.05', lineCount: 1 } },
+              { metadata: { total: '17.95', lineCount: 1 } },
+            ]),
+        },
+        stockMovement: {
+          create: jest.fn(),
+          count: jest.fn().mockResolvedValue(9),
+        },
+        ...overrides,
+      });
+    }
+
+    it('gathers the day: takings, voids and shelf movements', async () => {
+      const service = serviceWith(closeTx());
+
+      const close = await service.dayClose(TENANT, BRANCH, { date: '2026-12-25' });
+
+      expect(close).toMatchObject({
+        branchId: BRANCH,
+        branchName: 'Main',
+        day: '2026-12-25',
+        saleCount: 3,
+        gross: '300.00',
+        discounts: '10.00',
+        net: '290.00',
+        voidCount: 2,
+        voidValue: '100.00',
+        stockMovementCount: 9,
+      });
+      expect(close.firstSaleAt).toEqual(new Date('2026-12-25T07:00:00Z'));
+    });
+
+    it('reads the day as a Cairo day, midnight to midnight', async () => {
+      const tx = closeTx();
+      const service = serviceWith(tx);
+
+      await service.dayClose(TENANT, BRANCH, { date: '2026-12-25' });
+
+      const calls = tx as unknown as { sale: { aggregate: jest.Mock } };
+      const where = calls.sale.aggregate.mock.calls[0][0].where;
+      expect(where.createdAt.gte.toISOString()).toBe('2026-12-24T22:00:00.000Z');
+      expect(where.createdAt.lt.toISOString()).toBe('2026-12-25T22:00:00.000Z');
+    });
+
+    it('defaults to today, and refuses a date that is not a day', async () => {
+      const tx = closeTx();
+      const service = serviceWith(tx);
+
+      const close = await service.dayClose(TENANT, BRANCH, {});
+      expect(close.day).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+
+      const bad = service.dayClose(TENANT, BRANCH, { date: '25-12-2026' });
+      await expect(bad).rejects.toBeInstanceOf(BadRequestException);
+      await bad.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toMatchObject({
+          message: ['date must be a calendar date like 2026-12-25'],
+        });
+      });
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const service = serviceWith(
+        closeTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } }),
+      );
+
+      await expect(service.dayClose(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
     });
   });
 });
