@@ -852,4 +852,97 @@ describe('SalesService', () => {
       await expect(service.void(TENANT, USER, BRANCH, 'sale-1')).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('voided sales reading', () => {
+    function voidedTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        sale: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'sale-1',
+              total: new Prisma.Decimal('82.05'),
+              createdAt: new Date('2026-12-25T10:00:00Z'),
+              _count: { lines: 1 },
+            },
+            {
+              id: 'sale-2',
+              total: new Prisma.Decimal('20.00'),
+              createdAt: new Date('2026-12-24T10:00:00Z'),
+              _count: { lines: 2 },
+            },
+          ]),
+          findFirst: jest.fn(),
+          create: jest.fn(),
+          updateMany: jest.fn(),
+        },
+        auditLog: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              entityId: 'sale-1',
+              createdAt: new Date('2026-12-25T11:00:00Z'),
+              actorUserId: USER,
+              actor: { fullName: 'Mona Hassan' },
+            },
+          ]),
+        },
+        ...overrides,
+      });
+    }
+
+    it('names who voided each sale and when, from the audit record', async () => {
+      const { service } = serviceWith(voidedTx());
+
+      const rows = await service.voided(TENANT, BRANCH, {});
+
+      expect(rows).toEqual([
+        {
+          id: 'sale-1',
+          total: '82.05',
+          createdAt: new Date('2026-12-25T10:00:00Z'),
+          lineCount: 1,
+          voidedAt: new Date('2026-12-25T11:00:00Z'),
+          voidedById: USER,
+          voidedByName: 'Mona Hassan',
+        },
+        {
+          id: 'sale-2',
+          total: '20.00',
+          createdAt: new Date('2026-12-24T10:00:00Z'),
+          lineCount: 2,
+          voidedAt: null,
+          voidedById: null,
+          voidedByName: null,
+        },
+      ]);
+    });
+
+    it('asks only for voided sales, newest first', async () => {
+      const tx = voidedTx();
+      const { service } = serviceWith(tx);
+
+      await service.voided(TENANT, BRANCH, { from: '2026-12-01', to: '2026-12-31' });
+
+      const calls = tx as unknown as { sale: { findMany: jest.Mock } };
+      const query = calls.sale.findMany.mock.calls[0][0];
+      expect(query.where).toMatchObject({ tenantId: TENANT, branchId: BRANCH, status: 'VOIDED' });
+      expect(query.orderBy).toEqual({ createdAt: 'desc' });
+      expect(query.where.createdAt.gte.toISOString()).toBe('2026-11-30T22:00:00.000Z');
+    });
+
+    it('returns nothing, and asks for no audit entries, when nothing was voided', async () => {
+      const tx = voidedTx({
+        sale: {
+          findMany: jest.fn().mockResolvedValue([]),
+          findFirst: jest.fn(),
+          create: jest.fn(),
+          updateMany: jest.fn(),
+        },
+      });
+      const { service } = serviceWith(tx);
+
+      expect(await service.voided(TENANT, BRANCH, {})).toEqual([]);
+      const calls = tx as unknown as { auditLog: { findMany: jest.Mock } };
+      expect(calls.auditLog.findMany).not.toHaveBeenCalled();
+    });
+  });
 });

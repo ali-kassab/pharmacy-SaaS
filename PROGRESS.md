@@ -4437,3 +4437,68 @@ this entry. No migration, no dependency.
 **Next task:** T-055, what was voided: the voided sales at a branch over a window, with what they were worth, when
 they were voided and by whom, which is the reading a manager looks at when a till keeps coming up short. It reads
 what cycle 53 now records, needs no decision from the owner, and it closes the loop on the void.
+
+## Cycle 56: 26 December 2026, 02:08-02:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-055, what was voided
+
+**Why this task.** Cycle 53 gave a sale a way to be voided, and the void then had nowhere to be read. The sale row
+carries the status but not who voided it or when, because a status is a state and a void is an act. A manager
+looking at a till that keeps coming up short needs the act: which sales, worth what, by whom, when.
+
+**Scope completed:** `GET /branches/:branchId/sales/voided`, the voided sales at a branch over a window, newest
+first, with their money, their line count, and who voided each one and when.
+
+The name and the time come from the audit record rather than from the sale's updated timestamp: the audit entry is
+the act, written once, with the actor and the moment, while `updated_at` moves whenever anything touches the row and
+would be a guess. A voided sale with no audit entry is still listed, with the name and time null rather than invented,
+so a gap in the record shows as a gap.
+
+**Files changed:**
+
+- `src/sales/sales.service.ts`: `VoidedSaleView` and `voided`.
+- `src/sales/sales.controller.ts`: `GET /voided`.
+- `test/unit/sales.service.spec.ts`: 3 tests.
+- `test/integration/sales-voided-module.spec.ts`: 5 tests.
+
+**Acceptance evidence:**
+
+| Check                                                     | Result                                                 |
+| --------------------------------------------------------- | ------------------------------------------------------ |
+| The voided sale is listed with its money and lines        | `82.05`, one line                                      |
+| Who voided it and when come from the audit record         | `Mona Hassan`, the void time at or after the sale time |
+| A sale that was not voided is not in the list             | The kept sale's id absent                              |
+| A window is honoured                                      | One row inside it, none outside                        |
+| Another pharmacy cannot read the branch                   | `404`                                                  |
+| A voided sale with no audit entry still lists, with nulls | Covered by the unit test                               |
+| Checks green                                              | See below                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 364 tests passed |
+| `npm run test:integration` | 37 suites, 327 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method and one endpoint added, two test files added, this entry. No
+migration, no dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The void is not reversed in money anywhere, because a sale has no tender yet.** The reading says what was
+   voided and by whom; it cannot say what was refunded, because nothing was taken at the counter in this system yet.
+2. **A void with no audit entry would be invisible as an act.** The audit write is in the same transaction as the
+   void, so it cannot happen; the null case exists only for a row written by hand, and it is shown rather than hidden.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-056, a customer's history: the sales recorded against one customer over a window, with what they
+bought and what it came to, which is the reading a pharmacist wants when a regular asks what they were given last
+time. It reads what is already recorded and needs no decision from the owner.

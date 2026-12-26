@@ -42,6 +42,17 @@ export interface SalesSummaryView {
   until: Date | null;
 }
 
+export interface VoidedSaleView {
+  id: string;
+  total: string;
+  createdAt: Date;
+  lineCount: number;
+  /** When it was voided, from the audit record rather than from the sale's updated timestamp. */
+  voidedAt: Date | null;
+  voidedById: string | null;
+  voidedByName: string | null;
+}
+
 export interface SaleSummaryView {
   id: string;
   branchId: string;
@@ -711,5 +722,78 @@ export class SalesService {
     if (!branch) {
       throw new NotFoundException('Branch not found');
     }
+  }
+
+  /**
+   * What was voided at a branch over a window, newest first.
+   *
+   * The sale row carries the status but not who voided it or when, because the status is a state and the act is an
+   * event. The event is in the audit record, which is where this reading gets both, so a manager looking at a till
+   * that keeps coming up short sees a name and a time rather than a status.
+   */
+  async voided(tenantId: string, branchId: string, query: unknown): Promise<VoidedSaleView[]> {
+    const { from, until, limit } = parseListSalesQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+
+      const rows = await tx.sale.findMany({
+        where: {
+          tenantId,
+          branchId,
+          status: 'VOIDED',
+          ...(from || until ? { createdAt } : {}),
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: {
+          id: true,
+          total: true,
+          createdAt: true,
+          _count: { select: { lines: true } },
+        },
+      });
+
+      if (rows.length === 0) {
+        return [];
+      }
+
+      const events = await tx.auditLog.findMany({
+        where: {
+          tenantId,
+          action: 'sale.voided',
+          entityId: { in: rows.map((row) => row.id) },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          entityId: true,
+          createdAt: true,
+          actorUserId: true,
+          actor: { select: { fullName: true } },
+        },
+      });
+      const bySale = new Map(events.map((event) => [event.entityId, event]));
+
+      return rows.map((row) => {
+        const event = bySale.get(row.id);
+        return {
+          id: row.id,
+          total: row.total.toFixed(2),
+          createdAt: row.createdAt,
+          lineCount: row._count.lines,
+          voidedAt: event?.createdAt ?? null,
+          voidedById: event?.actorUserId ?? null,
+          voidedByName: event?.actor?.fullName ?? null,
+        };
+      });
+    });
   }
 }

@@ -19,6 +19,7 @@ import {
   SaleView,
   SalesService,
   SalesSummaryView,
+  VoidedSaleView,
 } from './sales.service';
 
 /** Sales at one branch of the pharmacy the request is scoped to. */
@@ -69,6 +70,16 @@ export class SalesController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: DailySalesView[] }> {
     return { data: await this.sales.byDay(this.context(request).tenantId, branchId, query) };
+  }
+
+  /** What was voided at this branch, newest first, with who voided it and when. */
+  @Get('voided')
+  async voided(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: VoidedSaleView[] }> {
+    return { data: await this.sales.voided(this.context(request).tenantId, branchId, query) };
   }
 
   @Get(':id')
