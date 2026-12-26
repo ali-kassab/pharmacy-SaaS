@@ -945,4 +945,103 @@ describe('SalesService', () => {
       expect(calls.auditLog.findMany).not.toHaveBeenCalled();
     });
   });
+
+  describe('customer history', () => {
+    function historyTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        customer: { findFirst: jest.fn().mockResolvedValue({ id: 'customer-1', name: 'Mona' }) },
+        sale: {
+          aggregate: jest.fn().mockResolvedValue({
+            _count: { _all: 2 },
+            _sum: { total: new Prisma.Decimal('109.40') },
+            _max: { createdAt: new Date('2026-12-24T10:00:00Z') },
+          }),
+          findFirst: jest.fn(),
+          findMany: jest.fn(),
+          create: jest.fn(),
+          updateMany: jest.fn(),
+        },
+        saleLine: {
+          createMany: jest.fn(),
+          groupBy: jest.fn().mockResolvedValue([
+            {
+              productId: PRODUCT,
+              _sum: {
+                quantity: new Prisma.Decimal('3.000'),
+                lineTotal: new Prisma.Decimal('82.05'),
+              },
+            },
+            {
+              productId: OTHER,
+              _sum: {
+                quantity: new Prisma.Decimal('1.000'),
+                lineTotal: new Prisma.Decimal('27.35'),
+              },
+            },
+          ]),
+        },
+        ...overrides,
+      });
+    }
+
+    it('adds up what the customer bought, most money first', async () => {
+      const { service } = serviceWith(historyTx());
+
+      const history = await service.customerHistory(TENANT, 'customer-1', {});
+
+      expect(history).toMatchObject({
+        customerId: 'customer-1',
+        customerName: 'Mona',
+        saleCount: 2,
+        total: '109.40',
+        lastPurchaseAt: new Date('2026-12-24T10:00:00Z'),
+        from: null,
+        until: null,
+      });
+      expect(history.products).toEqual([
+        { productId: PRODUCT, productName: 'Panadol', quantity: '3.000', amount: '82.05' },
+        { productId: OTHER, productName: 'Brufen', quantity: '1.000', amount: '27.35' },
+      ]);
+    });
+
+    it('counts only completed sales', async () => {
+      const tx = historyTx();
+      const { service } = serviceWith(tx);
+
+      await service.customerHistory(TENANT, 'customer-1', {});
+
+      const calls = tx as unknown as { sale: { aggregate: jest.Mock } };
+      expect(calls.sale.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            tenantId: TENANT,
+            customerId: 'customer-1',
+            status: 'COMPLETED',
+          }),
+        }),
+      );
+    });
+
+    it('reads a window as Cairo days', async () => {
+      const tx = historyTx();
+      const { service } = serviceWith(tx);
+
+      await service.customerHistory(TENANT, 'customer-1', { from: '2026-12-01', to: '2026-12-31' });
+
+      const calls = tx as unknown as { sale: { aggregate: jest.Mock } };
+      const where = calls.sale.aggregate.mock.calls[0][0].where;
+      expect(where.createdAt.gte.toISOString()).toBe('2026-11-30T22:00:00.000Z');
+      expect(where.createdAt.lt.toISOString()).toBe('2026-12-31T22:00:00.000Z');
+    });
+
+    it('refuses a customer that is not in this pharmacy', async () => {
+      const { service } = serviceWith(
+        historyTx({ customer: { findFirst: jest.fn().mockResolvedValue(null) } }),
+      );
+
+      await expect(service.customerHistory(TENANT, 'customer-1', {})).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
 });

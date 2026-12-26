@@ -1,7 +1,7 @@
 import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { CustomerSaleView, SalesService } from './sales.service';
+import { CustomerHistoryView, CustomerSaleView, SalesService } from './sales.service';
 
 /**
  * One customer's purchases, which is what a CRM screen shows.
@@ -33,6 +33,21 @@ export class CustomerSalesController {
     }
     return {
       data: await this.sales.byCustomer(this.context(request).tenantId, customerId, query),
+    };
+  }
+
+  /** What this customer has bought over a window, added up. */
+  @Get('history')
+  async history(
+    @Req() request: RequestWithTenantContext,
+    @Param('customerId') customerId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: CustomerHistoryView }> {
+    if (!isUuid(customerId)) {
+      throw new BadRequestException(['customerId must be a UUID']);
+    }
+    return {
+      data: await this.sales.customerHistory(this.context(request).tenantId, customerId, query),
     };
   }
 }

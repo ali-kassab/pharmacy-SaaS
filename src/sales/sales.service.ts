@@ -64,6 +64,24 @@ export interface SaleSummaryView {
   lineCount: number;
 }
 
+export interface CustomerHistoryProductView {
+  productId: string;
+  productName: string;
+  quantity: string;
+  amount: string;
+}
+
+export interface CustomerHistoryView {
+  customerId: string;
+  customerName: string;
+  from: Date | null;
+  until: Date | null;
+  saleCount: number;
+  total: string;
+  lastPurchaseAt: Date | null;
+  products: CustomerHistoryProductView[];
+}
+
 export interface CustomerSaleView {
   id: string;
   branchId: string;
@@ -794,6 +812,91 @@ export class SalesService {
           voidedByName: event?.actor?.fullName ?? null,
         };
       });
+    });
+  }
+
+  /**
+   * What one customer has bought over a window, added up: how many sales, what they came to, when the last one was,
+   * and the products with the quantity and the money.
+   *
+   * This is the reading behind "what was I given last time": the sale list answers when, this answers what. Voided
+   * sales are left out, the same as everywhere else, and the products are ordered by money so the regular's main
+   * medicine is the first line rather than buried.
+   */
+  async customerHistory(
+    tenantId: string,
+    customerId: string,
+    query: unknown,
+  ): Promise<CustomerHistoryView> {
+    const { from, until } = parseListSalesQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, tenantId },
+        select: { id: true, name: true },
+      });
+      if (!customer) {
+        throw new NotFoundException('Customer not found');
+      }
+
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (from) {
+        createdAt.gte = from;
+      }
+      if (until) {
+        createdAt.lt = until;
+      }
+      const inWindow = from !== undefined || until !== undefined;
+
+      const totals = await tx.sale.aggregate({
+        where: {
+          tenantId,
+          customerId,
+          status: 'COMPLETED',
+          ...(inWindow ? { createdAt } : {}),
+        },
+        _count: { _all: true },
+        _sum: { total: true },
+        _max: { createdAt: true },
+      });
+
+      const grouped = await tx.saleLine.groupBy({
+        by: ['productId'],
+        where: {
+          tenantId,
+          sale: {
+            customerId,
+            status: 'COMPLETED',
+            ...(inWindow ? { createdAt } : {}),
+          },
+        },
+        _sum: { quantity: true, lineTotal: true },
+      });
+
+      const products = await tx.product.findMany({
+        where: { tenantId, id: { in: grouped.map((row) => row.productId) } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(products.map((product) => [product.id, product.name]));
+      const zero = new Prisma.Decimal(0);
+
+      return {
+        customerId: customer.id,
+        customerName: customer.name,
+        from: from ?? null,
+        until: until ?? null,
+        saleCount: totals._count._all,
+        total: (totals._sum.total ?? zero).toFixed(2),
+        lastPurchaseAt: totals._max.createdAt ?? null,
+        products: grouped
+          .map((row) => ({
+            productId: row.productId,
+            productName: names.get(row.productId) ?? '',
+            quantity: (row._sum.quantity ?? zero).toFixed(3),
+            amount: (row._sum.lineTotal ?? zero).toFixed(2),
+          }))
+          .sort((left, right) => Number(right.amount) - Number(left.amount)),
+      };
     });
   }
 }

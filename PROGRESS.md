@@ -4502,3 +4502,67 @@ migration, no dependency, no change to an existing reading.
 **Next task:** T-056, a customer's history: the sales recorded against one customer over a window, with what they
 bought and what it came to, which is the reading a pharmacist wants when a regular asks what they were given last
 time. It reads what is already recorded and needs no decision from the owner.
+
+## Cycle 57: 26 December 2026, 05:08-05:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-056, a customer's history
+
+**Why this task.** The customer's sale list answers when they came and what each visit cost. It does not answer the
+question a pharmacist actually asks at the counter when a regular says "what was I given last time": which medicines,
+how much of each, and what the visits add up to. That needs the sale lines, grouped by product.
+
+**Scope completed:** `GET /customers/:customerId/sales/history`, one customer's purchases over a window, added up:
+how many sales, what they came to, when the last one was, and the products with the quantity and the money, largest
+first.
+
+Voided sales are left out, the same as in every other reading, so a mistake at the counter does not stay in the
+customer's history. A sale recorded without a customer does not land here either, which the integration test proves
+by making one. The window is read as Cairo days, like the rest of the sales readings.
+
+**Files changed:**
+
+- `src/sales/sales.service.ts`: `CustomerHistoryView`, `CustomerHistoryProductView` and `customerHistory`.
+- `src/sales/customer-sales.controller.ts`: `GET /history`.
+- `test/unit/sales.service.spec.ts`: 4 tests.
+- `test/integration/customer-history-module.spec.ts`: 5 tests.
+
+**Acceptance evidence:**
+
+| Check                                                    | Result                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------- |
+| Two visits add up                                        | `2` sales, `119.40` total                                     |
+| The products are grouped and largest first               | Panadol `4.000` for `109.40`, then Brufen `1.000` for `10.00` |
+| A voided sale leaves the history                         | Still `2` sales and `119.40` after a third sale was voided    |
+| A sale with no customer is not in it                     | The five-box sale recorded for nobody is absent               |
+| A window is honoured                                     | Two sales inside it, none and `0.00` outside                  |
+| A customer outside the pharmacy, or a bad id, is refused | `404`, and `400` "customerId must be a UUID"                  |
+| Checks green                                             | See below                                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 368 tests passed |
+| `npm run test:integration` | 38 suites, 332 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method, one endpoint, two test files added, this entry. No migration, no
+dependency, no change to an existing reading.
+
+**Blockers / risks:**
+
+1. **The history says what was bought, not what was prescribed.** A prescription is a different record and the
+   specification keeps it separate; nothing here invents a link between the two.
+2. **A product that has since been renamed shows its current name**, because the reading joins the catalogue rather
+   than storing the name on the line. The sale line keeps the price, not the name.
+3. **The batch question from cycle 29 is still open with the owner**, so receiving still waits.
+4. **The credit note reversal gap from cycle 46 is unchanged.**
+5. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** T-057, who sold what: the takings per user over a window, which is the reading a shift handover and a
+commission argument both need. The sale already records who made it, so this needs no decision from the owner.
