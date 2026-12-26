@@ -4835,3 +4835,55 @@ gap is visible to whoever opens the repository rather than buried in the progres
 2. **The three open questions are unchanged**, and nothing new was built while they wait.
 
 **Next task:** none until the owner answers.
+
+## Cycle 62: 26 December 2026, 11:31-11:40 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-061, the commit identity written down
+
+**Why this task.** The address this repository commits under was corrected in cycle 60 and the reason was only in
+that cycle's entry. Two similar addresses exist, `alykassab.dev@gmail.com` and `alyakassab.software@gmail.com`, and
+they differ in both a letter and a word, so anyone reconstructing either from memory gets it wrong. The identity is
+not a detail to leave in a log entry: a commit authored with the wrong one is not attributed to the account this
+repository belongs to, and the fault is invisible until someone looks at the graph.
+
+**Scope completed:** a "Commit identity" section in `README.md`, naming the address this repository uses, spelling out
+that it is a-l-y then kassab with no second `a`, naming the second account and how it differs, and saying the two are
+not interchangeable. The repository's local `user.name` and `user.email` were already set to the right one in cycle
+60 and were not touched.
+
+**Files changed:**
+
+- `README.md`: the commit identity section.
+
+**Acceptance evidence:**
+
+| Check                                         | Result                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------- |
+| The address is stated unambiguously           | `alykassab.dev@gmail.com`, with the spelling broken out beside it      |
+| The second account is named and distinguished | `alyakassab.software@gmail.com`, the extra `a` and the word `software` |
+| The repository commits under the first        | `git config user.email` and the last commit's author both read it      |
+| The last commit is attributed to the account  | The GitHub API resolves its author to `ali-kassab`                     |
+| Checks green                                  | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 374 tests passed |
+| `npm run test:integration` | 40 suites, 343 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One document section added, this entry. No code, no migration, no dependency.
+
+**Blockers / risks:**
+
+1. **The old commits remain under the old address**, as ruled: rewriting sixty cycles to change an email is the
+   bigger risk.
+2. **The three open questions are unchanged**, and nothing new was built while they wait.
+
+**Next task:** none until the owner answers.

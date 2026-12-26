@@ -140,3 +140,14 @@ money, timestamp and deletion policies that the schema follows. Read it before a
 The authoritative engineering baseline is the project owner's specification (version 1.0, 19 December 2026). Work
 proceeds in strict phase gates, one small verifiable task per cycle, with the progress log in `PROGRESS.md` as the
 handover record. Money records are never edited or deleted: a mistake is corrected by another record.
+
+## Commit identity
+
+Commits are authored and committed as `Ali Kassab <alykassab.dev@gmail.com>`, which is the address GitHub binds to the
+`ali-kassab` account. Two similar addresses exist and are not interchangeable:
+
+- `alykassab.dev@gmail.com` is the identity this repository uses. a-l-y, then kassab, no second `a`.
+- `alyakassab.software@gmail.com` is a different Google account. It carries the second `a` and the word `software`.
+
+A commit authored with the second address is not attributed to the account this repository belongs to, so neither
+address should be reconstructed from memory.
