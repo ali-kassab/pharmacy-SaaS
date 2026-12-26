@@ -570,6 +570,7 @@ describe('ReportsService', () => {
         voidCount: 2,
         voidValue: '100.00',
         stockMovementCount: 9,
+        cashReconciled: false,
       });
       expect(close.firstSaleAt).toEqual(new Date('2026-12-25T07:00:00Z'));
     });

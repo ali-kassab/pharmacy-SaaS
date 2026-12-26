@@ -133,7 +133,9 @@ describe('branch day close (integration)', () => {
       net: '54.70',
       voidCount: 1,
       voidValue: '82.05',
+      cashReconciled: false,
     });
+    expect(close.note).toContain('does not show whether the drawer balanced');
     expect(close.day).toBe(today);
     expect(close.stockMovementCount).toBe(4);
     expect(close.firstSaleAt).not.toBeNull();

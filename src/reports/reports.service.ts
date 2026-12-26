@@ -26,6 +26,14 @@ export interface DayCloseView {
   voidCount: number;
   voidValue: string;
   stockMovementCount: number;
+  /**
+   * Always false for now. A sale records no tender, so this reading knows what was taken and not what was in the
+   * drawer; a till that balanced cannot be claimed from it, and a zero that looks like a balance is a number
+   * somebody would trust.
+   */
+  cashReconciled: boolean;
+  /** The same limit in words, so it travels with the response rather than with whoever read the code. */
+  note: string;
 }
 
 export interface CashierPerformanceView {
@@ -659,6 +667,9 @@ export class ReportsService {
         _max: { createdAt: true },
       });
 
+      // A void counts on the day it was performed, not on the day of the sale it corrected: a till is counted at the
+      // end of a shift, so a mistake made tonight belongs to tonight's close even when the sale was yesterday's.
+      // That is why this reads the audit record, which holds the act, and not the sale row, which holds a status.
       const voids = await tx.auditLog.findMany({
         where: {
           tenantId,
@@ -693,6 +704,8 @@ export class ReportsService {
         voidCount: voids.length,
         voidValue: voidValue.toFixed(2),
         stockMovementCount: movements,
+        cashReconciled: false,
+        note: 'Takings only: a sale records no tender yet, so this does not show whether the drawer balanced.',
       };
     });
   }

@@ -4701,3 +4701,76 @@ the three things left in purchasing and selling each need something from him: re
 sales return needs to know how a refund is given, and counter payments need the methods he accepts. T-059 takes the
 work that needs nobody: one page in `docs/` that indexes every route the API now has, what it takes and what it
 returns, so the front end has one place to look instead of reading eight controllers.
+
+## Cycle 60: 26 December 2026, 11:21-11:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-059, the route index, with two corrections first
+
+**Why this task.** Two things needed fixing before another reading was added, and the third is the work that needs no
+decision from the owner: a page that indexes every route the API now serves, so the front end has one place to look
+instead of reading eight controllers.
+
+**Scope completed:**
+
+First, the commit identity. Every commit so far is authored and committed as `alikassab155@gmail.com`, an address
+that is no longer his. GitHub attributes a commit by its email, so none of this work was linking to his account. The
+repository's `user.name` and `user.email` are now `Ali Kassab <alykassab.dev@gmail.com>`, which is the address the
+GitHub API binds to `ali-kassab`: commit `df0018d` of 24 December, authored with it, resolves to that account. The
+existing history is left alone; rewriting sixty cycles to change an email is a bigger risk than the fault.
+
+Second, two things the day close of cycle 59 said only outside the code. The reasoning that a void counts on the day
+it was performed, because a till is counted at the end of a shift, now sits in a comment where the query lives, so a
+later reader does not "fix" it back to the sale's date. And the response now carries `cashReconciled: false` with a
+`note` saying in words that a sale records no tender yet, so a reader of the endpoint cannot mistake a zero for a
+balanced drawer.
+
+Third, `docs/api-routes.md`: every route, what it takes and what it returns, grouped by area, ending with the three
+things the specification names that are not built and what each is waiting on.
+
+**Files changed:**
+
+- `.git/config` (local only, not committed): the author and committer address.
+- `src/reports/reports.service.ts`: `cashReconciled`, `note`, and the void-day comment.
+- `test/unit/reports.service.spec.ts`, `test/integration/reports-day-close.spec.ts`: the new fields.
+- `docs/api-routes.md`: the index.
+
+**Acceptance evidence:**
+
+| Check                                 | Result                                                     |
+| ------------------------------------- | ---------------------------------------------------------- |
+| Commits carry the live address        | `git config user.email` is `alykassab.dev@gmail.com`       |
+| The address is bound to his account   | Commit `df0018d` authored with it resolves to `ali-kassab` |
+| The void-day reasoning is in the code | Comment above the audit query in `dayClose`                |
+| The cash limit is in the response     | `cashReconciled: false` and a `note` naming the reason     |
+| Every controller's routes are indexed | Sixteen controllers, all their routes, plus the three gaps |
+| Checks green                          | See below                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 374 tests passed |
+| `npm run test:integration` | 40 suites, 343 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One reading extended with two fields and a comment, two test files corrected, one new
+document, this entry. No migration, no dependency, no change to any other reading.
+
+**Blockers / risks:**
+
+1. **The address in the parent's instruction and the one GitHub has differ by a letter.** The instruction said
+   `alyakassab.dev@gmail.com`, the account's bound address is `alykassab.dev@gmail.com`, and the second is what the
+   API proves: commit `df0018d` with that author email resolves to `ali-kassab`. The verified spelling was used. If
+   he has another address he wants commits under, it has to be added to the account first, or the same fault returns.
+2. **The old commits stay unattributed.** Fixing them means rewriting history, which the parent ruled out.
+3. **The three open questions are unchanged**: the batch on a sale, how a return is refunded, and the counter
+   payment methods.
+4. **D2, D3, D4 and the class-validator approval are unchanged.**
+
+**Next task:** none until the owner answers. The readings are complete for what is decided, and the three features
+left each need his word.
