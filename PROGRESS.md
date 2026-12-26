@@ -4774,3 +4774,64 @@ document, this entry. No migration, no dependency, no change to any other readin
 
 **Next task:** none until the owner answers. The readings are complete for what is decided, and the three features
 left each need his word.
+
+## Cycle 61: 26 December 2026, 11:28-11:40 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-060, the README says what this is
+
+**Why this task.** The README still described the repository as the scaffold of task T-001 with no domain modules, no
+migrations and an endpoint table of four routes, and it said the tenant setting was not wired yet. All of that has
+been untrue for fifty cycles. A repository that only makes sense to the agent that built it is no use to the owner
+when he shows it to anyone.
+
+**Scope completed:** the README now describes what the backend covers, points at `docs/api-routes.md` for every
+route and at `PROGRESS.md` for the handover, and keeps the parts that were still accurate: requirements, setup, run,
+test, migrations, tenant isolation, tenant context, API conventions and the data model.
+
+Three stale claims are corrected: the "T-001 scaffold only" paragraph, the endpoint table that listed four of the
+sixty routes, and the sentence saying nothing sets `app.tenant_id` at runtime, which the tenant context has done
+since cycle 12. The rules that matter to a reader are stated in the README itself rather than only in the code:
+money and quantities are decimal and never float, a `DATE` column is compared as whole days, and a money record is
+corrected by another record rather than edited.
+
+A new section, "What is not built yet", names the three features waiting on the owner and the open decisions, so the
+gap is visible to whoever opens the repository rather than buried in the progress log.
+
+**Files changed:**
+
+- `README.md`: rewritten around what exists now.
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| The scaffold claim is gone               | No mention of T-001 or of "no domain modules"                              |
+| Every route is reachable from the README | It points at `docs/api-routes.md`, which indexes all sixteen controllers   |
+| The tenant-context claim is corrected    | The section says it is wired, and how                                      |
+| The not-built list is visible            | A section naming the three features and the open decisions                 |
+| Claims checked against the code          | The 401/400/403 codes and the production refusal were read in `src/tenant` |
+| Checks green                             | See below                                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 374 tests passed |
+| `npm run test:integration` | 40 suites, 343 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One document rewritten, this entry. No code, no migration, no dependency.
+
+**Blockers / risks:**
+
+1. **The README will go stale again the same way** unless each cycle that adds a route also adds it to
+   `docs/api-routes.md`. That is now the index to keep current, and the README points at it rather than duplicating
+   it.
+2. **The three open questions are unchanged**, and nothing new was built while they wait.
+
+**Next task:** none until the owner answers.
