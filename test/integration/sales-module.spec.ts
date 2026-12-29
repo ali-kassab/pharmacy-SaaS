@@ -856,4 +856,79 @@ describe('sales module (integration)', () => {
     expect(await batchesOf(productId)).toEqual({ LATE: '5.000', SOON: '5.000' });
     expect(await stockOf(productId)).toBe('10.000');
   });
+
+  // The refusal has to be the right sentence: "not enough stock" sends a pharmacist to order more, "this has
+  // expired" sends them to the expiry shelf. The batch row is written directly because a receipt now refuses an
+  // expired delivery, and a batch reaches its expiry on the shelf rather than at the door.
+
+  async function addExpiredBatch(
+    productId: string,
+    batchNumber: string,
+    expiryDate: string,
+    quantity: string,
+  ): Promise<string> {
+    const batch = await owner.stockBatch.create({
+      data: {
+        tenantId: tenantA,
+        branchId: branchA,
+        productId,
+        batchNumber,
+        expiryDate: new Date(`${expiryDate}T00:00:00.000Z`),
+        quantity,
+      },
+    });
+    await owner.stockItem.update({
+      where: { branchId_productId: { branchId: branchA, productId } },
+      data: { quantity: { increment: quantity } },
+    });
+    return batch.id;
+  }
+
+  it('says the stock has expired, naming the batch and its date, instead of that the shelf is short', async () => {
+    const productId = await newProduct('Expired only');
+    await receiveBatch(productId, 'GOOD', '2029-01-31', '5');
+    await addExpiredBatch(productId, 'OLD', '2020-01-31', '3');
+    const before = await salesCount();
+
+    const response = await sell(branchA, { lines: [{ productId, quantity: '6' }] });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(
+      /Not enough usable stock of Expired only [0-9a-f]{8}: 5\.000 usable, 3\.000 expired \(batch OLD expired on 2020-01-31\), 6\.000 requested/,
+    );
+    expect(await salesCount()).toBe(before);
+    expect(await stockOf(productId)).toBe('8.000');
+    expect(await batchesOf(productId)).toEqual({ GOOD: '5.000', OLD: '3.000' });
+  });
+
+  it('sells the usable boxes of a product that also holds expired ones', async () => {
+    const productId = await newProduct('Partly expired');
+    await receiveBatch(productId, 'GOOD', '2029-02-28', '5');
+    await addExpiredBatch(productId, 'OLD', '2020-02-29', '3');
+
+    const response = await sell(branchA, { lines: [{ productId, quantity: '5' }] });
+    expect(response.status).toBe(201);
+
+    const movements = await saleMovements(productId, response.body.data.id);
+    expect(movements).toEqual([
+      { batchId: await batchIdOf(productId, 'GOOD'), quantityDelta: '-5.000' },
+    ]);
+    expect(await batchesOf(productId)).toEqual({ GOOD: '0.000', OLD: '3.000' });
+    expect(await stockOf(productId)).toBe('3.000');
+  });
+
+  it('refuses a batch the operator named when that batch has expired', async () => {
+    const productId = await newProduct('Named expired');
+    await receiveBatch(productId, 'GOOD', '2029-03-31', '5');
+    const old = await addExpiredBatch(productId, 'OLD', '2020-03-31', '2');
+
+    const response = await sell(branchA, {
+      lines: [{ productId, quantity: '1', batchId: old }],
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/Batch OLD expired on 2020-03-31 and cannot be sold/);
+    expect(await batchesOf(productId)).toEqual({ GOOD: '5.000', OLD: '2.000' });
+    expect(await stockOf(productId)).toBe('7.000');
+  });
 });

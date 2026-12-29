@@ -23,7 +23,9 @@ stock movement would carry the scanned batch. The reading of which batches are a
 needs from each, writing one stock movement per batch so the shelf's record says which box left. A batch whose expiry
 day has passed is skipped: it is still on the shelf, it just cannot be sold, which is a safety rule rather than a stock
 rule. A line can span batches when the first one runs out. Naming a `batchId` on a line overrides the order, and the
-named batch is used or the sale is refused, never quietly swapped for another. Voiding the sale puts the stock back
+named batch is used or the sale is refused, never quietly swapped for another. When expired stock is the reason a
+sale is refused, the refusal says so and names the batch and its date: "not enough stock" would send a pharmacist to
+order more of something already sitting on the shelf. Voiding the sale puts the stock back
 into the batches it came from, because the movements recorded where it went.
 
 ## 2. How a customer return is refunded

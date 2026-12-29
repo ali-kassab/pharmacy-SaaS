@@ -110,6 +110,17 @@ export interface SaleView {
 /** Money is rounded to the cent with half-up, the convention a pharmacy's books use. */
 const MONEY = Prisma.Decimal.ROUND_HALF_UP;
 
+/** The calendar day a batch expires on, as the shelf stores it, or null when the box carries no date. */
+function dateText(value: Date | null | undefined): string | null {
+  return value === null || value === undefined ? null : value.toISOString().slice(0, 10);
+}
+
+/** A batch expires at the end of its expiry day, so a box dated today can still be sold today. */
+function isExpired(expiryDate: Date | null | undefined, today: string): boolean {
+  const day = dateText(expiryDate);
+  return day !== null && day < today;
+}
+
 function toMoney(value: Prisma.Decimal): Prisma.Decimal {
   return value.toDecimalPlaces(2, MONEY);
 }
@@ -537,16 +548,17 @@ export class SalesService {
    * its batch, and the named batch is used or the sale is refused, never silently swapped for another.
    *
    * A batch whose expiry day has passed is not sold. That is a safety rule rather than a stock rule: the quantity is
-   * still on the shelf, it just cannot be sold, so a line that needs it finds the next batch instead.
+   * still on the shelf, it just cannot be sold, so it is left out of what the line can draw on. When that is the
+   * reason a sale is refused, the refusal says so and names the batch and its date, because "not enough stock" and
+   * "this stock has expired" lead a pharmacist to two different actions.
    *
    * A product whose stock was received without a batch number has nothing to allocate against. The remainder after
-   * the batches are spent therefore leaves with a movement carrying no batch, which is what the shelf recorded.
+   * the usable batches are spent therefore leaves with a movement carrying no batch, which is what the shelf recorded.
    *
-   * Each batch is decremented by a conditional update, so two tills taking the last box of the same batch cannot both
-   * win: the loser moves on to the next batch, and the caller's stock item check has already refused the sale if the
-   * shelf as a whole is short.
+   * Each batch and the shelf total are decremented by conditional updates, so two tills taking the last box cannot
+   * both win: the loser is refused by the shelf check or moves on to the next batch.
    */
-  private async allocateBatches(
+  private async takeStockForLine(
     tx: Prisma.TransactionClient,
     params: {
       tenantId: string;
@@ -560,53 +572,52 @@ export class SalesService {
     const { tenantId, branchId, productId, productName, quantity } = params;
 
     if (params.batchId !== undefined) {
-      const batch = await tx.stockBatch.findFirst({
-        where: { id: params.batchId, tenantId, branchId, productId },
-        select: { id: true, batchNumber: true, quantity: true },
-      });
-      if (!batch) {
-        throw new ConflictException(
-          `Batch ${params.batchId} is not a batch of ${productName} at this branch`,
-        );
-      }
-      const taken = await tx.stockBatch.updateMany({
-        where: { id: batch.id, tenantId, branchId, quantity: { gte: quantity } },
-        data: { quantity: { decrement: quantity } },
-      });
-      if (taken.count === 0) {
-        throw new ConflictException(
-          `Not enough stock of ${productName} in batch ${batch.batchNumber}: ${batch.quantity.toFixed(3)} in the batch, ${quantity.toFixed(3)} requested`,
-        );
-      }
-      return [{ batchId: batch.id, quantity }];
+      return this.takeNamedBatch(tx, { ...params, batchId: params.batchId });
     }
 
     const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
     const batches = await tx.stockBatch.findMany({
-      where: {
-        tenantId,
-        branchId,
-        productId,
-        quantity: { gt: 0 },
-        OR: [{ expiryDate: null }, { expiryDate: { gte: new Date(`${today}T00:00:00.000Z`) } }],
-      },
+      where: { tenantId, branchId, productId, quantity: { gt: 0 } },
       orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
-      select: { id: true, quantity: true },
+      select: { id: true, quantity: true, expiryDate: true },
     });
+    const expiredQuantity = batches
+      .filter((batch) => isExpired(batch.expiryDate, today))
+      .reduce((sum, batch) => sum.plus(batch.quantity), new Prisma.Decimal(0));
+    const usableBatches = batches.filter((batch) => !isExpired(batch.expiryDate, today));
+
+    const onHand = await tx.stockItem.findUnique({
+      where: { branchId_productId: { branchId, productId } },
+      select: { quantity: true },
+    });
+    const usableOnShelf = onHand
+      ? Prisma.Decimal.max(onHand.quantity.minus(expiredQuantity), new Prisma.Decimal(0))
+      : new Prisma.Decimal(0);
+    if (usableOnShelf.lessThan(quantity)) {
+      throw await this.shortStock(tx, { tenantId, branchId, productId, productName, quantity });
+    }
+
+    const taken = await tx.stockItem.updateMany({
+      where: { tenantId, branchId, productId, quantity: { gte: quantity } },
+      data: { quantity: { decrement: quantity } },
+    });
+    if (taken.count === 0) {
+      throw await this.shortStock(tx, { tenantId, branchId, productId, productName, quantity });
+    }
 
     const splits: { batchId: string | null; quantity: Prisma.Decimal }[] = [];
     let remaining = quantity;
 
-    for (const batch of batches) {
+    for (const batch of usableBatches) {
       if (remaining.lessThanOrEqualTo(0)) {
         break;
       }
       const take = remaining.lessThan(batch.quantity) ? remaining : batch.quantity;
-      const taken = await tx.stockBatch.updateMany({
+      const decremented = await tx.stockBatch.updateMany({
         where: { id: batch.id, tenantId, branchId, quantity: { gte: take } },
         data: { quantity: { decrement: take } },
       });
-      if (taken.count === 0) {
+      if (decremented.count === 0) {
         continue;
       }
       splits.push({ batchId: batch.id, quantity: take });
@@ -618,6 +629,119 @@ export class SalesService {
     }
 
     return splits;
+  }
+
+  /** The operator named the box: that batch is used, or the sale is refused saying why. */
+  private async takeNamedBatch(
+    tx: Prisma.TransactionClient,
+    params: {
+      tenantId: string;
+      branchId: string;
+      productId: string;
+      productName: string;
+      quantity: Prisma.Decimal;
+      batchId: string;
+    },
+  ): Promise<{ batchId: string | null; quantity: Prisma.Decimal }[]> {
+    const { tenantId, branchId, productId, productName, quantity, batchId } = params;
+
+    const batch = await tx.stockBatch.findFirst({
+      where: { id: batchId, tenantId, branchId, productId },
+      select: { id: true, batchNumber: true, quantity: true, expiryDate: true },
+    });
+    if (!batch) {
+      throw new ConflictException(
+        `Batch ${batchId} is not a batch of ${productName} at this branch`,
+      );
+    }
+
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    if (isExpired(batch.expiryDate, today)) {
+      throw new ConflictException(
+        `Batch ${batch.batchNumber} expired on ${dateText(batch.expiryDate)} and cannot be sold`,
+      );
+    }
+
+    const taken = await tx.stockItem.updateMany({
+      where: { tenantId, branchId, productId, quantity: { gte: quantity } },
+      data: { quantity: { decrement: quantity } },
+    });
+    if (taken.count === 0) {
+      throw await this.shortStock(tx, { tenantId, branchId, productId, productName, quantity });
+    }
+
+    const decremented = await tx.stockBatch.updateMany({
+      where: { id: batch.id, tenantId, branchId, quantity: { gte: quantity } },
+      data: { quantity: { decrement: quantity } },
+    });
+    if (decremented.count === 0) {
+      throw new ConflictException(
+        `Not enough stock of ${productName} in batch ${batch.batchNumber}: ${batch.quantity.toFixed(3)} in the batch, ${quantity.toFixed(3)} requested`,
+      );
+    }
+
+    return [{ batchId: batch.id, quantity }];
+  }
+
+  /**
+   * The refusal a short shelf deserves, naming the expired stock when that is what stands in the way.
+   *
+   * Only reached on the failure path, so the extra read costs nothing on a sale that goes through.
+   */
+  private async shortStock(
+    tx: Prisma.TransactionClient,
+    params: {
+      tenantId: string;
+      branchId: string;
+      productId: string;
+      productName: string;
+      quantity: Prisma.Decimal;
+    },
+  ): Promise<ConflictException> {
+    const { tenantId, branchId, productId, productName, quantity } = params;
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+
+    const expired = await tx.stockBatch.findMany({
+      where: {
+        tenantId,
+        branchId,
+        productId,
+        quantity: { gt: 0 },
+        expiryDate: { lt: new Date(`${today}T00:00:00.000Z`) },
+      },
+      orderBy: [{ expiryDate: 'asc' }, { createdAt: 'asc' }],
+      select: { batchNumber: true, quantity: true, expiryDate: true },
+    });
+
+    const onHand = await tx.stockItem.findUnique({
+      where: { branchId_productId: { branchId, productId } },
+      select: { quantity: true },
+    });
+    const total = onHand ? onHand.quantity : new Prisma.Decimal(0);
+
+    if (expired.length === 0) {
+      if (!onHand) {
+        return new ConflictException(`No stock of ${productName} at this branch`);
+      }
+      return new ConflictException(
+        `Not enough stock of ${productName}: ${total.toFixed(3)} on hand, ${quantity.toFixed(3)} requested`,
+      );
+    }
+
+    const expiredQuantity = expired.reduce(
+      (sum, batch) => sum.plus(batch.quantity),
+      new Prisma.Decimal(0),
+    );
+    const usable = Prisma.Decimal.max(total.minus(expiredQuantity), new Prisma.Decimal(0));
+    const named = expired
+      .slice(0, 3)
+      .map((batch) => `batch ${batch.batchNumber} expired on ${dateText(batch.expiryDate)}`)
+      .join(', ');
+    const more = expired.length > 3 ? `, and ${expired.length - 3} more` : '';
+
+    return new ConflictException(
+      `Not enough usable stock of ${productName}: ${usable.toFixed(3)} usable, ${expiredQuantity.toFixed(3)} expired (${named}${more}), ${quantity.toFixed(3)} requested`,
+    );
   }
 
   private async loadSale(
@@ -778,30 +902,7 @@ export class SalesService {
       );
 
       for (const line of byProduct) {
-        const taken = await tx.stockItem.updateMany({
-          where: {
-            tenantId,
-            branchId,
-            productId: line.productId,
-            quantity: { gte: line.quantity },
-          },
-          data: { quantity: { decrement: line.quantity } },
-        });
-
-        if (taken.count === 0) {
-          const onHand = await tx.stockItem.findUnique({
-            where: { branchId_productId: { branchId, productId: line.productId } },
-            select: { quantity: true },
-          });
-          if (!onHand) {
-            throw new ConflictException(`No stock of ${line.productName} at this branch`);
-          }
-          throw new ConflictException(
-            `Not enough stock of ${line.productName}: ${onHand.quantity.toFixed(3)} on hand, ${line.quantity.toFixed(3)} requested`,
-          );
-        }
-
-        const splits = await this.allocateBatches(tx, {
+        const splits = await this.takeStockForLine(tx, {
           tenantId,
           branchId,
           productId: line.productId,

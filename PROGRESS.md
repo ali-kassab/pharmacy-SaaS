@@ -5093,3 +5093,71 @@ no route change.
 
 **Next task:** the refusal message on the sale side. A counter holding only expired stock is told "not enough stock"
 when the truth is "this is expired"; the message must name the batch and the date.
+
+## Cycle 66: 29 December 2026, 17:14-17:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-065, the refusal says the stock has expired rather than that the shelf is short
+
+**Why this task.** A counter holding nothing but expired boxes was told "not enough stock of Panax", which sends a
+pharmacist to the supplier for something already sitting on the shelf behind them. The two sentences lead to two
+different actions, so the refusal has to be the right one and has to name the batch and the date.
+
+**Scope completed:** the shelf check now counts only what can be sold. A line is measured against the stock on hand
+less the quantity held in batches whose expiry day has passed, and a refusal that is caused by expired stock says so:
+`Not enough usable stock of Panax: 5.000 usable, 3.000 expired (batch OLD expired on 2020-01-31), 6.000 requested`.
+Up to three expired batches are named, with a count of any others. A batch the operator names explicitly is refused
+when it has expired: `Batch OLD expired on 2020-03-31 and cannot be sold`. When no expired stock is involved, the
+messages are unchanged.
+
+While making that change the shelf decrement was consolidated into one place. The earlier version of the batch work
+left the original decrement in the loop as well as the new one, which would have taken every line's quantity off the
+shelf twice; it never shipped, and the tests that count the decrement now pin it at one per line.
+
+**Files changed:**
+
+- `src/sales/sales.service.ts`: `takeStockForLine`, `takeNamedBatch`, `shortStock`, and the expiry helpers.
+- `test/unit/sales.service.spec.ts`: four cases, the expired refusal with its exact wording, the next-batch fallback,
+  the named expired batch, and the single decrement per line.
+- `test/integration/sales-module.spec.ts`: three cases over the API, the expired refusal, the usable boxes of a partly
+  expired product still selling, and the named expired batch.
+- `DECISIONS.md`: the refusal rule added to what the code does with decision 1.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                               | Result                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Expired stock is named, with the batch and date     | `409`, `5.000 usable, 3.000 expired (batch OLD expired on 2020-01-31), 6.000 requested` |
+| Nothing is written by that refusal                  | Sale count unchanged, shelf still `8.000`, batches still `5.000` and `3.000`            |
+| The usable boxes of a partly expired product sell   | A sale of `5` succeeds, one movement against `GOOD`, shelf left at `3.000`              |
+| A named expired batch is refused                    | `409`, `Batch OLD expired on 2020-03-31 and cannot be sold`                             |
+| The shelf is decremented once per line              | Unit suite asserts a single conditional update per line                                 |
+| The old messages are unchanged when nothing expired | Existing suites pass untouched                                                          |
+| Checks green                                        | See below                                                                               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 385 tests passed |
+| `npm run test:integration` | 40 suites, 355 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One source file, two test files, two documents. No migration, no dependency, no route
+change; the only visible difference is the wording of a refusal that expired stock causes.
+
+**Blockers / risks:**
+
+1. **A race can still sell expired stock.** The usable figure is read before the decrement, so if another till empties
+   a usable batch in between, the remainder leaves as an unbatched movement. The window is one transaction wide and
+   the shelf total stays correct; closing it needs the allocation to refuse rather than fall back, which is its own
+   task.
+2. **Expired stock is still not written off.** It sits on the shelf, unsellable, visible only in the expiry report.
+3. **The message names at most three batches.** A pharmacy with a drawer of expired boxes is told how many more.
+
+**Next task:** counter payments, cash and card, as an enum, which is what returns will need to refund to.
