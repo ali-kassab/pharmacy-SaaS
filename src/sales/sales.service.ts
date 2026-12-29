@@ -94,6 +94,11 @@ export interface CustomerSaleView {
   lineCount: number;
 }
 
+export interface SalePaymentView {
+  method: string;
+  amount: string;
+}
+
 export interface SaleView {
   id: string;
   branchId: string;
@@ -105,6 +110,7 @@ export interface SaleView {
   total: string;
   createdAt: Date;
   lines: SaleLineView[];
+  payments: SalePaymentView[];
 }
 
 /** Money is rounded to the cent with half-up, the convention a pharmacy's books use. */
@@ -773,6 +779,7 @@ export class SalesService {
             product: { select: { name: true } },
           },
         },
+        payments: { select: { method: true, amount: true }, orderBy: { createdAt: 'asc' } },
       },
     });
 
@@ -797,6 +804,10 @@ export class SalesService {
         unitPrice: line.unitPrice.toFixed(4),
         discount: line.discount.toFixed(2),
         lineTotal: line.lineTotal.toFixed(2),
+      })),
+      payments: (sale.payments ?? []).map((payment) => ({
+        method: payment.method,
+        amount: payment.amount.toFixed(2),
       })),
     };
   }
@@ -895,6 +906,28 @@ export class SalesService {
         })),
       });
 
+      if (input.payments !== undefined) {
+        const tendered = input.payments.reduce(
+          (sum, payment) => sum.plus(new Prisma.Decimal(payment.amount)),
+          new Prisma.Decimal(0),
+        );
+        if (!tendered.equals(total)) {
+          throw new ConflictException(
+            `Payments add up to ${tendered.toFixed(2)}, and the sale is ${total.toFixed(2)}`,
+          );
+        }
+
+        await tx.salePayment.createMany({
+          data: input.payments.map((payment) => ({
+            tenantId,
+            saleId: sale.id,
+            method: payment.method,
+            amount: toMoney(new Prisma.Decimal(payment.amount)),
+            createdBy: actorUserId,
+          })),
+        });
+      }
+
       // One lock order for every sale, so two carts holding the same products cannot deadlock
       // each other by taking the rows in opposite order.
       const byProduct = [...priced].sort((left, right) =>
@@ -961,6 +994,10 @@ export class SalesService {
           unitPrice: line.unitPrice.toFixed(4),
           discount: line.discount.toFixed(2),
           lineTotal: line.lineTotal.toFixed(2),
+        })),
+        payments: (input.payments ?? []).map((payment) => ({
+          method: payment.method,
+          amount: toMoney(new Prisma.Decimal(payment.amount)).toFixed(2),
         })),
       };
     });

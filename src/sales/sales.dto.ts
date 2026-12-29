@@ -15,11 +15,20 @@ export interface SaleLineInput {
   batchId?: string;
 }
 
+export type PaymentMethodInput = 'CASH' | 'CARD';
+
+export interface SalePaymentInput {
+  method: PaymentMethodInput;
+  amount: string;
+}
+
 export interface CreateSaleInput {
   lines: SaleLineInput[];
   note?: string;
   /** Optional: the customer the sale belongs to. A walk-in sale has none. */
   customerId?: string;
+  /** Optional: how the counter was paid. Given, it must add up to the sale exactly. */
+  payments?: SalePaymentInput[];
 }
 
 const QUANTITY_PATTERN = /^\d{1,10}(\.\d{1,3})?$/;
@@ -29,6 +38,10 @@ const UUID_PATTERN =
 
 /** A cart with more lines than this is a data-entry mistake or an attack, not a sale. */
 const MAX_LINES = 100;
+
+/** The counter takes cash and card. A split across the two is normal; four tenders is already unusual. */
+const PAYMENT_METHODS: readonly PaymentMethodInput[] = ['CASH', 'CARD'];
+const MAX_PAYMENTS = 4;
 
 function asRecord(input: unknown): Record<string, unknown> {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -138,6 +151,39 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
 
   const customerId = readUuid(body.customerId, 'customerId', problems, false);
 
+  const payments: SalePaymentInput[] = [];
+  if (body.payments !== undefined && body.payments !== null) {
+    if (!Array.isArray(body.payments)) {
+      problems.push('payments must be an array');
+    } else if (body.payments.length === 0) {
+      problems.push('payments must contain at least one tender, or be left out');
+    } else if (body.payments.length > MAX_PAYMENTS) {
+      problems.push(`payments must contain at most ${MAX_PAYMENTS} tenders`);
+    } else {
+      body.payments.forEach((rawPayment, index) => {
+        const label = `payments[${index}]`;
+        if (typeof rawPayment !== 'object' || rawPayment === null || Array.isArray(rawPayment)) {
+          problems.push(`${label} must be an object`);
+          return;
+        }
+        const payment = rawPayment as Record<string, unknown>;
+        const method = typeof payment.method === 'string' ? payment.method.trim() : '';
+        if (!PAYMENT_METHODS.includes(method as PaymentMethodInput)) {
+          problems.push(`${label}.method must be one of ${PAYMENT_METHODS.join(', ')}`);
+          return;
+        }
+        const rawAmount = typeof payment.amount === 'string' ? payment.amount.trim() : '';
+        if (!MONEY_PATTERN.test(rawAmount) || Number(rawAmount) <= 0) {
+          problems.push(
+            `${label}.amount must be a positive amount with at most two decimal places`,
+          );
+          return;
+        }
+        payments.push({ method: method as PaymentMethodInput, amount: rawAmount });
+      });
+    }
+  }
+
   if (problems.length > 0) {
     throw new BadRequestException(problems);
   }
@@ -148,6 +194,9 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
   }
   if (customerId !== undefined) {
     parsed.customerId = customerId;
+  }
+  if (payments.length > 0) {
+    parsed.payments = payments;
   }
   return parsed;
 }

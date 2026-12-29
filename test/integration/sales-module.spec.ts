@@ -931,4 +931,82 @@ describe('sales module (integration)', () => {
     expect(await batchesOf(productId)).toEqual({ GOOD: '5.000', OLD: '2.000' });
     expect(await stockOf(productId)).toBe('7.000');
   });
+
+  // How the counter was paid. Cash and card are an enum, a sale can be split across both, and the tenders have to
+  // add up to the sale exactly: a sale that took more or less than it rang up is a mistake to refuse, not to record.
+
+  it('records how the counter was paid, and reads it back with the sale', async () => {
+    const productId = await newProduct('Paid cash');
+    await receiveBatch(productId, 'GOOD', '2029-05-31', '5');
+
+    const sale = await sell(branchA, {
+      lines: [{ productId, quantity: '1' }],
+      payments: [{ method: 'CASH', amount: '12.00' }],
+    });
+
+    expect(sale.status).toBe(201);
+    expect(sale.body.data.payments).toEqual([{ method: 'CASH', amount: '12.00' }]);
+
+    const read = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/sales/${sale.body.data.id}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(read.status).toBe(200);
+    expect(read.body.data.payments).toEqual([{ method: 'CASH', amount: '12.00' }]);
+  });
+
+  it('records a sale split across cash and card', async () => {
+    const productId = await newProduct('Paid split');
+    await receiveBatch(productId, 'GOOD', '2029-06-30', '5');
+
+    const sale = await sell(branchA, {
+      lines: [{ productId, quantity: '2' }],
+      payments: [
+        { method: 'CASH', amount: '10.00' },
+        { method: 'CARD', amount: '14.00' },
+      ],
+    });
+
+    expect(sale.status).toBe(201);
+    expect(sale.body.data.payments).toEqual([
+      { method: 'CASH', amount: '10.00' },
+      { method: 'CARD', amount: '14.00' },
+    ]);
+  });
+
+  it('refuses payments that do not add up to the sale, and writes nothing', async () => {
+    const productId = await newProduct('Paid short');
+    await receiveBatch(productId, 'GOOD', '2029-07-31', '5');
+    const before = await salesCount();
+
+    const sale = await sell(branchA, {
+      lines: [{ productId, quantity: '1' }],
+      payments: [{ method: 'CARD', amount: '10.00' }],
+    });
+
+    expect(sale.status).toBe(409);
+    expect(sale.body.message).toMatch(/Payments add up to 10\.00, and the sale is 12\.00/);
+    expect(await salesCount()).toBe(before);
+    expect(await stockOf(productId)).toBe('5.000');
+  });
+
+  it('refuses a payment method the counter does not take', async () => {
+    const sale = await sell(branchA, {
+      lines: [{ productId: panadol, quantity: '1' }],
+      payments: [{ method: 'CHEQUE', amount: '27.35' }],
+    });
+
+    expect(sale.status).toBe(400);
+    expect(sale.body.message).toContain('payments[0].method must be one of CASH, CARD');
+  });
+
+  it('leaves a sale with no payment recorded as it was', async () => {
+    const productId = await newProduct('Unpaid recorded');
+    await receiveBatch(productId, 'GOOD', '2029-08-31', '5');
+
+    const sale = await sell(branchA, { lines: [{ productId, quantity: '1' }] });
+
+    expect(sale.status).toBe(201);
+    expect(sale.body.data.payments).toEqual([]);
+  });
 });

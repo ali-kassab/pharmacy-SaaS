@@ -165,4 +165,70 @@ describe('parseCreateSale', () => {
       ),
     ).toContain('lines[0].batchId must be a UUID');
   });
+
+  it('keeps the tenders the counter sent', () => {
+    const parsed = parseCreateSale({
+      lines: [{ productId: PRODUCT, quantity: '1' }],
+      payments: [
+        { method: 'CASH', amount: '20.00' },
+        { method: 'CARD', amount: '7.35' },
+      ],
+    });
+
+    expect(parsed.payments).toEqual([
+      { method: 'CASH', amount: '20.00' },
+      { method: 'CARD', amount: '7.35' },
+    ]);
+  });
+
+  it('leaves payments out when none were sent', () => {
+    const parsed = parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1' }] });
+
+    expect(parsed.payments).toBeUndefined();
+  });
+
+  it('refuses a payment method the counter does not have', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateSale({
+          lines: [{ productId: PRODUCT, quantity: '1' }],
+          payments: [{ method: 'CHEQUE', amount: '5.00' }],
+        }),
+      ),
+    ).toContain('payments[0].method must be one of CASH, CARD');
+  });
+
+  it('refuses a tender of nothing and an empty list of tenders', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateSale({
+          lines: [{ productId: PRODUCT, quantity: '1' }],
+          payments: [{ method: 'CASH', amount: '0' }],
+        }),
+      ),
+    ).toContain('payments[0].amount must be a positive amount with at most two decimal places');
+
+    expect(
+      messagesOf(() =>
+        parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1' }], payments: [] }),
+      ),
+    ).toContain('payments must contain at least one tender, or be left out');
+  });
+
+  it('refuses more tenders than a counter would ever take', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateSale({
+          lines: [{ productId: PRODUCT, quantity: '1' }],
+          payments: [
+            { method: 'CASH', amount: '1.00' },
+            { method: 'CASH', amount: '1.00' },
+            { method: 'CASH', amount: '1.00' },
+            { method: 'CASH', amount: '1.00' },
+            { method: 'CASH', amount: '1.00' },
+          ],
+        }),
+      ),
+    ).toContain('payments must contain at most 4 tenders');
+  });
 });

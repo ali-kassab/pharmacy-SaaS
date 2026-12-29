@@ -56,6 +56,11 @@ is one migration and no change to any reading.
 **Where:** the payment recorded against a sale, and the day close, which today says in its own response that it is
 not a cash reconciliation.
 
+**What it does now that it is built:** `sale_payment` records one row per tender against a sale, `CASH` or `CARD`, with
+the amount. A sale can be split across both. When the counter says how it was paid, the tenders must add up to the sale
+exactly, and a sale that took more or less than it rang up is refused rather than recorded. A sale that does not say
+how it was paid records no tender, which is what every sale made before this table existed looks like.
+
 ## What is not decided here
 
 The owner's staged decisions D2 (offline invoice numbering), D3 (the medicine catalogue source) and D4 (subscription

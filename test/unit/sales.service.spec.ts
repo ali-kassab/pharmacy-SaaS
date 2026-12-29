@@ -43,6 +43,7 @@ function baseTx(overrides: Record<string, unknown> = {}) {
       findFirst: jest.fn().mockResolvedValue(null),
     },
     saleLine: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    salePayment: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     stockItem: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn().mockResolvedValue({ quantity: new Prisma.Decimal('5.000') }),
@@ -146,6 +147,56 @@ describe('SalesService', () => {
       expect.objectContaining({ action: 'sale.created', entityType: 'sale', entityId: 'sale-1' }),
       tx,
     );
+  });
+
+  it('records how the counter was paid, one row per tender', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    const sale = await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: PRODUCT, quantity: '1' }],
+      payments: [
+        { method: 'CASH', amount: '20.00' },
+        { method: 'CARD', amount: '7.35' },
+      ],
+    });
+
+    expect(tx.salePayment.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ saleId: 'sale-1', method: 'CASH' }),
+        expect.objectContaining({ saleId: 'sale-1', method: 'CARD' }),
+      ],
+    });
+    expect(sale.payments).toEqual([
+      { method: 'CASH', amount: '20.00' },
+      { method: 'CARD', amount: '7.35' },
+    ]);
+  });
+
+  it('refuses payments that do not add up to the sale', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    await expect(
+      service.create(TENANT, USER, BRANCH, {
+        lines: [{ productId: PRODUCT, quantity: '1' }],
+        payments: [{ method: 'CASH', amount: '20.00' }],
+      }),
+    ).rejects.toThrow(/Payments add up to 20.00, and the sale is 27.35/);
+
+    expect(tx.salePayment.createMany).not.toHaveBeenCalled();
+  });
+
+  it('writes no payment when the counter did not say how it was paid', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    const sale = await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: PRODUCT, quantity: '1' }],
+    });
+
+    expect(tx.salePayment.createMany).not.toHaveBeenCalled();
+    expect(sale.payments).toEqual([]);
   });
 
   it('writes one movement per batch, in the order the shelf gave them', async () => {

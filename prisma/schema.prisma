@@ -489,6 +489,7 @@ model Sale {
   branch   Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
   customer Customer?  @relation(fields: [customerId, tenantId], references: [id, tenantId], onDelete: Restrict)
   lines    SaleLine[]
+  payments SalePayment[]
 
   @@unique([id, tenantId])
   @@index([tenantId, createdAt])
@@ -499,6 +500,27 @@ model Sale {
 
 /// One line of a sale. The unit price is copied from the product at the time of sale, so the line
 /// still reads correctly after the product's price changes.
+/** What the counter took for a sale. A value, not a table of methods, so a third one is a migration of one line. */
+enum PaymentMethod {
+  CASH
+  CARD
+}
+
+model SalePayment {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  saleId    String        @map("sale_id") @db.Uuid
+  method    PaymentMethod
+  amount    Decimal       @db.Decimal(14, 2)
+  createdBy String?       @map("created_by") @db.Uuid
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sale Sale @relation(fields: [saleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, saleId])
+  @@map("sale_payment")
+}
+
 model SaleLine {
   id        String  @id @default(uuid(7)) @db.Uuid
   tenantId  String  @map("tenant_id") @db.Uuid

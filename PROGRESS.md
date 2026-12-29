@@ -5161,3 +5161,74 @@ change; the only visible difference is the wording of a refusal that expired sto
 3. **The message names at most three batches.** A pharmacy with a drawer of expired boxes is told how many more.
 
 **Next task:** counter payments, cash and card, as an enum, which is what returns will need to refund to.
+
+## Cycle 67: 29 December 2026, 20:14-20:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-066, a sale records how the counter was paid, cash or card
+
+**Why this task.** Decision 3 in `DECISIONS.md` says the counter takes cash and card, and until this cycle a sale
+recorded no payment at all: the money left the shop with no row saying whether it went into the drawer or through the
+card machine. The day close already says in its own response that it is not a cash reconciliation, and it cannot be one
+while the payments are missing. Returns will need this too, because a refund goes back to the method that paid.
+
+**Scope completed:** a `sale_payment` table and a `PaymentMethod` enum of `CASH` and `CARD`. A sale accepts an optional
+list of tenders, up to four, each a positive amount with two decimal places; when tenders are given they must add up to
+the sale exactly or the sale is refused and nothing is written. A sale may be split across both methods. The sale
+response now carries its payments, both when it is created and when it is read back. A sale that sends no tenders
+records none, which is what every sale made before this table existed looks like.
+
+The table carries the same rules as the other money records: row-level security on the tenant, a check that the amount
+is positive, and no update or delete for the application role, so a wrong tender is corrected by another record.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `PaymentMethod` enum, the `SalePayment` model and the relation on `Sale`.
+- `prisma/migrations/20261229181500_sale_payment/migration.sql`: the table, its index, foreign key, positive-amount
+  check, tenant policy and the grant that withholds update and delete.
+- `src/sales/sales.dto.ts`: the tenders, validated.
+- `src/sales/sales.service.ts`: the tenders written with the sale, the sum check, and the payments in the sale view.
+- `test/unit/sales.dto.spec.ts`: five cases for the tenders.
+- `test/unit/sales.service.spec.ts`: three cases, a split payment recorded, a sum that does not add up, and no tender.
+- `test/integration/sales-module.spec.ts`: five cases over the API.
+- `DECISIONS.md`, `docs/data-model.md`, `docs/api-routes.md`: what was built and where it lives.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                         | Result                                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| A cash sale records its tender                | `201`, response `payments: [{method: CASH, amount: 12.00}]`, the same on a re-read              |
+| A sale can be split across cash and card      | `201`, `CASH 10.00` and `CARD 14.00`                                                            |
+| Tenders that do not add up are refused        | `409`, `Payments add up to 10.00, and the sale is 12.00`, sale count unchanged, shelf unchanged |
+| A method the counter does not take is refused | `400`, `payments[0].method must be one of CASH, CARD`                                           |
+| A sale with no tender is unchanged            | `201`, `payments: []`                                                                           |
+| The tenant policy is on the table             | The migration enables row-level security and revokes update and delete                          |
+| Checks green                                  | See below                                                                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 393 tests passed |
+| `npm run test:integration` | 40 suites, 360 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two source files, three test files, three documents and this
+entry. The API gains an optional field and a new array in the sale response; nothing existing changes shape.
+
+**Blockers / risks:**
+
+1. **The day close still does not reconcile cash.** It can now, because the tenders exist, but that is its own task and
+   the response still says so in a note.
+2. **A sale with no tender is accepted.** That keeps every existing sale and every walk-in sale valid, but nothing
+   forces a counter to say how it was paid, so a day's takings can be partly unknown.
+3. **A tender cannot be corrected.** The application role may not update or delete it, by design, so a mistyped amount
+   waits for a refund or a void rather than an edit.
+
+**Next task:** returns, refunding to the original method when the sale is found and to store credit when it is not, with
+the reason recorded. That is the last of the three decisions to build.
