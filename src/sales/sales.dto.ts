@@ -11,6 +11,8 @@ export interface SaleLineInput {
   productId: string;
   quantity: string;
   discount?: string;
+  /** Optional: the batch the operator took the box from, overriding the expiry order. */
+  batchId?: string;
 }
 
 export interface CreateSaleInput {
@@ -80,6 +82,7 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
       const line = rawLine as Record<string, unknown>;
 
       const productId = readUuid(line.productId, `${label}.productId`, problems);
+      const batchId = readUuid(line.batchId, `${label}.batchId`, problems, false);
 
       const rawQuantity = typeof line.quantity === 'string' ? line.quantity.trim() : '';
       let quantity: string | undefined;
@@ -118,6 +121,9 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
         const parsed: SaleLineInput = { productId, quantity };
         if (discount !== undefined) {
           parsed.discount = discount;
+        }
+        if (batchId !== undefined) {
+          parsed.batchId = batchId;
         }
         lines.push(parsed);
       }

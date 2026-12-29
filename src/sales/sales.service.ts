@@ -462,18 +462,51 @@ export class SalesService {
           update: { quantity: { increment: line.quantity } },
         });
 
-        await tx.stockMovement.create({
-          data: {
+        // The stock goes back to the batches it came from, read from the sale's own movements, so a void puts the
+        // boxes back in the batch the till took them from rather than into the shelf's total only.
+        const sold = await tx.stockMovement.findMany({
+          where: {
             tenantId,
             branchId,
             productId: line.productId,
-            quantityDelta: line.quantity,
-            reason: 'RETURN',
-            referenceType: 'sale_void',
+            reason: 'SALE',
+            referenceType: 'sale',
             referenceId: saleId,
-            createdBy: actorUserId,
           },
+          orderBy: { createdAt: 'asc' },
+          select: { batchId: true, quantityDelta: true },
         });
+
+        const returns =
+          sold.length > 0
+            ? sold.map((movement) => ({
+                batchId: movement.batchId,
+                quantity: movement.quantityDelta.negated(),
+              }))
+            : [{ batchId: null, quantity: line.quantity }];
+
+        for (const entry of returns) {
+          if (entry.batchId !== null) {
+            await tx.stockBatch.updateMany({
+              where: { id: entry.batchId, tenantId, branchId },
+              data: { quantity: { increment: entry.quantity } },
+            });
+          }
+
+          await tx.stockMovement.create({
+            data: {
+              tenantId,
+              branchId,
+              productId: line.productId,
+              batchId: entry.batchId,
+              quantityDelta: entry.quantity,
+              reason: 'RETURN',
+              referenceType: 'sale_void',
+              referenceId: saleId,
+              createdBy: actorUserId,
+            },
+          });
+        }
       }
 
       await this.audit.record(
@@ -494,6 +527,97 @@ export class SalesService {
 
       return this.loadSale(tx, tenantId, branchId, saleId);
     });
+  }
+
+  /**
+   * Takes one line's quantity off the shelf, batch by batch, soonest expiry first.
+   *
+   * The rule and its reasoning are in DECISIONS.md: stock leaves in the order it will go off the shelf, because
+   * expiry is what costs a pharmacy money. An operator who scanned a particular box overrides that order by naming
+   * its batch, and the named batch is used or the sale is refused, never silently swapped for another.
+   *
+   * A batch whose expiry day has passed is not sold. That is a safety rule rather than a stock rule: the quantity is
+   * still on the shelf, it just cannot be sold, so a line that needs it finds the next batch instead.
+   *
+   * A product whose stock was received without a batch number has nothing to allocate against. The remainder after
+   * the batches are spent therefore leaves with a movement carrying no batch, which is what the shelf recorded.
+   *
+   * Each batch is decremented by a conditional update, so two tills taking the last box of the same batch cannot both
+   * win: the loser moves on to the next batch, and the caller's stock item check has already refused the sale if the
+   * shelf as a whole is short.
+   */
+  private async allocateBatches(
+    tx: Prisma.TransactionClient,
+    params: {
+      tenantId: string;
+      branchId: string;
+      productId: string;
+      productName: string;
+      quantity: Prisma.Decimal;
+      batchId?: string;
+    },
+  ): Promise<{ batchId: string | null; quantity: Prisma.Decimal }[]> {
+    const { tenantId, branchId, productId, productName, quantity } = params;
+
+    if (params.batchId !== undefined) {
+      const batch = await tx.stockBatch.findFirst({
+        where: { id: params.batchId, tenantId, branchId, productId },
+        select: { id: true, batchNumber: true, quantity: true },
+      });
+      if (!batch) {
+        throw new ConflictException(
+          `Batch ${params.batchId} is not a batch of ${productName} at this branch`,
+        );
+      }
+      const taken = await tx.stockBatch.updateMany({
+        where: { id: batch.id, tenantId, branchId, quantity: { gte: quantity } },
+        data: { quantity: { decrement: quantity } },
+      });
+      if (taken.count === 0) {
+        throw new ConflictException(
+          `Not enough stock of ${productName} in batch ${batch.batchNumber}: ${batch.quantity.toFixed(3)} in the batch, ${quantity.toFixed(3)} requested`,
+        );
+      }
+      return [{ batchId: batch.id, quantity }];
+    }
+
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const batches = await tx.stockBatch.findMany({
+      where: {
+        tenantId,
+        branchId,
+        productId,
+        quantity: { gt: 0 },
+        OR: [{ expiryDate: null }, { expiryDate: { gte: new Date(`${today}T00:00:00.000Z`) } }],
+      },
+      orderBy: [{ expiryDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+      select: { id: true, quantity: true },
+    });
+
+    const splits: { batchId: string | null; quantity: Prisma.Decimal }[] = [];
+    let remaining = quantity;
+
+    for (const batch of batches) {
+      if (remaining.lessThanOrEqualTo(0)) {
+        break;
+      }
+      const take = remaining.lessThan(batch.quantity) ? remaining : batch.quantity;
+      const taken = await tx.stockBatch.updateMany({
+        where: { id: batch.id, tenantId, branchId, quantity: { gte: take } },
+        data: { quantity: { decrement: take } },
+      });
+      if (taken.count === 0) {
+        continue;
+      }
+      splits.push({ batchId: batch.id, quantity: take });
+      remaining = remaining.minus(take);
+    }
+
+    if (remaining.greaterThan(0)) {
+      splits.push({ batchId: null, quantity: remaining });
+    }
+
+    return splits;
   }
 
   private async loadSale(
@@ -610,6 +734,7 @@ export class SalesService {
           discount,
           gross,
           lineTotal: toMoney(gross.minus(discount)),
+          batchId: line.batchId,
         };
       });
 
@@ -676,17 +801,29 @@ export class SalesService {
           );
         }
 
-        await tx.stockMovement.create({
-          data: {
-            tenantId,
-            branchId,
-            productId: line.productId,
-            quantityDelta: line.quantity.negated(),
-            reason: 'SALE',
-            referenceType: 'sale',
-            referenceId: sale.id,
-          },
+        const splits = await this.allocateBatches(tx, {
+          tenantId,
+          branchId,
+          productId: line.productId,
+          productName: line.productName,
+          quantity: line.quantity,
+          batchId: line.batchId,
         });
+
+        for (const split of splits) {
+          await tx.stockMovement.create({
+            data: {
+              tenantId,
+              branchId,
+              productId: line.productId,
+              batchId: split.batchId,
+              quantityDelta: split.quantity.negated(),
+              reason: 'SALE',
+              referenceType: 'sale',
+              referenceId: sale.id,
+            },
+          });
+        }
       }
 
       await this.audit.record(

@@ -143,4 +143,26 @@ describe('parseCreateSale', () => {
       ),
     ).toContain('customerId must be a UUID');
   });
+
+  it('keeps a batch the operator named on the line', () => {
+    const parsed = parseCreateSale({
+      lines: [{ productId: PRODUCT, quantity: '1', batchId: OTHER }],
+    });
+
+    expect(parsed.lines[0].batchId).toBe(OTHER);
+  });
+
+  it('leaves the batch out when the operator did not name one', () => {
+    const parsed = parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1' }] });
+
+    expect(parsed.lines[0]).not.toHaveProperty('batchId');
+  });
+
+  it('refuses a batch id that is not a UUID', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateSale({ lines: [{ productId: PRODUCT, quantity: '1', batchId: 'soon' }] }),
+      ),
+    ).toContain('lines[0].batchId must be a UUID');
+  });
 });

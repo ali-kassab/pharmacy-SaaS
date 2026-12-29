@@ -47,7 +47,15 @@ function baseTx(overrides: Record<string, unknown> = {}) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUnique: jest.fn().mockResolvedValue({ quantity: new Prisma.Decimal('5.000') }),
     },
-    stockMovement: { create: jest.fn().mockResolvedValue({ id: 'movement-1' }) },
+    stockBatch: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    stockMovement: {
+      create: jest.fn().mockResolvedValue({ id: 'movement-1' }),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     ...overrides,
   };
 }
@@ -138,6 +146,82 @@ describe('SalesService', () => {
       expect.objectContaining({ action: 'sale.created', entityType: 'sale', entityId: 'sale-1' }),
       tx,
     );
+  });
+
+  it('writes one movement per batch, in the order the shelf gave them', async () => {
+    const tx = baseTx({
+      stockBatch: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'batch-1', quantity: new Prisma.Decimal('1.000') },
+          { id: 'batch-2', quantity: new Prisma.Decimal('5.000') },
+        ]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: PRODUCT, quantity: '3' }],
+    });
+
+    const calls = (tx.stockMovement.create as jest.Mock).mock.calls.map(
+      (call) => call[0].data as { batchId: string | null; quantityDelta: Prisma.Decimal },
+    );
+    expect(calls).toEqual([
+      expect.objectContaining({ batchId: 'batch-1', quantityDelta: new Prisma.Decimal('-1.000') }),
+      expect.objectContaining({ batchId: 'batch-2', quantityDelta: new Prisma.Decimal('-2.000') }),
+    ]);
+  });
+
+  it('sells no batch whose expiry day has passed', async () => {
+    const tx = baseTx();
+    const { service } = serviceWith(tx);
+
+    await service.create(TENANT, USER, BRANCH, {
+      lines: [{ productId: PRODUCT, quantity: '1' }],
+    });
+
+    const where = (tx.stockBatch.findMany as jest.Mock).mock.calls[0][0].where as {
+      OR: unknown[];
+    };
+    expect(where.OR).toHaveLength(2);
+    expect(where.OR[0]).toEqual({ expiryDate: null });
+  });
+
+  it('uses the batch the operator named, and refuses it when the batch is not there', async () => {
+    const missing = baseTx();
+    const first = serviceWith(missing);
+    await expect(
+      first.service.create(TENANT, USER, BRANCH, {
+        lines: [
+          { productId: PRODUCT, quantity: '1', batchId: '33333333-3333-7333-8333-333333333333' },
+        ],
+      }),
+    ).rejects.toThrow(/is not a batch of Panadol/);
+
+    const named = baseTx({
+      stockBatch: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'batch-9',
+          batchNumber: 'B9',
+          quantity: new Prisma.Decimal('4.000'),
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    });
+    const second = serviceWith(named);
+    await second.service.create(TENANT, USER, BRANCH, {
+      lines: [
+        { productId: PRODUCT, quantity: '2', batchId: '33333333-3333-7333-8333-333333333333' },
+      ],
+    });
+
+    const calls = (named.stockMovement.create as jest.Mock).mock.calls.map(
+      (call) => call[0].data as { batchId: string | null },
+    );
+    expect(calls).toEqual([expect.objectContaining({ batchId: 'batch-9' })]);
   });
 
   it('takes stock with one conditional update that cannot go negative', async () => {

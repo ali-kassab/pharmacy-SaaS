@@ -19,6 +19,13 @@ stock movement would carry the scanned batch. The reading of which batches are a
 
 **Where:** `src/sales/sales.service.ts` when it takes stock for a line, and the `batchId` on the stock movement.
 
+**What it does now that it is built:** the sale walks the product's batches soonest expiry first and takes what it
+needs from each, writing one stock movement per batch so the shelf's record says which box left. A batch whose expiry
+day has passed is skipped: it is still on the shelf, it just cannot be sold, which is a safety rule rather than a stock
+rule. A line can span batches when the first one runs out. Naming a `batchId` on a line overrides the order, and the
+named batch is used or the sale is refused, never quietly swapped for another. Voiding the sale puts the stock back
+into the batches it came from, because the movements recorded where it went.
+
 ## 2. How a customer return is refunded
 
 **Decision:** a return goes back to the original method when the original sale is found, and to store credit when it

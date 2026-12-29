@@ -4958,3 +4958,75 @@ one corrected line in the header of this file. No application code, no migration
 
 **Next task:** the first feature the decisions unblock: taking stock for a sale line by expiry, with the operator
 override, then the same rule on receiving.
+
+## Cycle 64: 29 December 2026, 11:14-11:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-063, a sale takes the batch that expires soonest, and the operator can override it
+
+**Why this task.** This is the first piece of work the decisions in `DECISIONS.md` unblock. Until now a sale took the
+branch's stock as one number, so the shelf knew it had twenty boxes but not which of them would go off first, and the
+expiry order every pharmacy keeps by hand was nowhere in the system. The decision says the soonest expiry leaves first
+and the operator can name a box instead; this cycle builds exactly that.
+
+**Scope completed:** a sale line now allocates across the product's batches at the branch, soonest expiry first, and
+writes one stock movement per batch so the record says which box left. A batch whose expiry day has passed is skipped,
+because it is still on the shelf but cannot be sold. A line that outruns the first batch continues into the next. An
+optional `batchId` on a line overrides the order, and a named batch that is not this product's at this branch, or that
+cannot cover the line, refuses the sale with nothing written. Voiding a sale puts the stock back into the batches it
+came from, read from the sale's own movements, so the batch quantities and the shelf total stay in step.
+
+Stock received without a batch number still sells: what the batches cannot cover leaves as a movement carrying no
+batch, which is what the shelf recorded.
+
+**Files changed:**
+
+- `src/sales/sales.dto.ts`: an optional `batchId` on a line, validated as a UUID.
+- `src/sales/sales.service.ts`: `allocateBatches`, the per-batch movements in `create`, and the batch restore in `void`.
+- `test/unit/sales.dto.spec.ts`: three cases for the new field.
+- `test/unit/sales.service.spec.ts`: three cases, the batch order, the expired-batch filter and the override.
+- `test/integration/sales-module.spec.ts`: six cases, the expiry order, the split, the override, the foreign batch, the
+  short batch and the void.
+- `DECISIONS.md`: what the built code does with decision 1.
+- `docs/api-routes.md`: the sale body now names the optional batch per line.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                                                  | Result                                                                     |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| The soonest expiry leaves first, whatever the order it was received in | Integration: received `LATE` then `SOON`, the sale's movement names `SOON` |
+| A line continues into the next batch                                   | `SOON` 2 and `LATE` 5, a line of 3 leaves as `-2` and `-1`                 |
+| The operator's batch wins over the order                               | A line naming `LATE` leaves as one movement against `LATE`                 |
+| A batch from another product is refused                                | `409`, `is not a batch of ... at this branch`                              |
+| A batch too small for the line is refused, nothing written             | `409`, sale count, shelf total and batch quantities all unchanged          |
+| A void puts the stock back where it came from                          | Batches return to 5 and 5, shelf total to 10.000                           |
+| An expired batch is not sold                                           | The query skips it, asserted in the unit suite                             |
+| Checks green                                                           | See below                                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 380 tests passed |
+| `npm run test:integration` | 40 suites, 349 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files, three test files, two documents and this entry. No migration, no
+dependency, no change to an existing route's shape beyond an optional field.
+
+**Blockers / risks:**
+
+1. **An expired batch is skipped rather than reported.** Selling it is refused silently by the order, so a counter
+   that has nothing but expired stock is told the shelf is short rather than told the boxes have expired. A clear
+   message is worth its own task.
+2. **A sale line does not name its batch in the API response.** The movements carry it, which is where an audit reads
+   it, but a reprint that wants to show the box has to join through the ledger.
+3. **The receiving side still takes whatever batch number is typed.** Nothing yet refuses a receipt of an expired
+   batch or a duplicate batch number at a different expiry.
+
+**Next task:** the same expiry rule on the receiving side, then counter payments (cash and card), then returns.

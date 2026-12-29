@@ -684,4 +684,176 @@ describe('sales module (integration)', () => {
     expect(response.status).toBe(400);
     expect(response.body.message).toContain('customerId must be a UUID');
   });
+
+  // The batch rule, from DECISIONS.md: stock leaves in the order it will go off the shelf, and an operator who
+  // names a batch overrides that order. These four tests pin the order, the split across batches, the override and
+  // the refusal, and the last one pins that a void puts the boxes back in the batch they came from.
+
+  async function receiveBatch(
+    productId: string,
+    batchNumber: string,
+    expiryDate: string,
+    quantity: string,
+  ): Promise<void> {
+    const response = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/stock/receive`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ productId, quantity, batchNumber, expiryDate });
+
+    expect(response.status).toBe(201);
+  }
+
+  async function newProduct(label: string): Promise<string> {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `${label} ${suffix}`,
+        unit: 'box',
+        sellPrice: '12.0000',
+      },
+    });
+    return product.id;
+  }
+
+  async function batchesOf(productId: string): Promise<Record<string, string>> {
+    const rows = await owner.stockBatch.findMany({
+      where: { tenantId: tenantA, branchId: branchA, productId },
+      orderBy: { batchNumber: 'asc' },
+    });
+    return Object.fromEntries(rows.map((row) => [row.batchNumber, row.quantity.toFixed(3)]));
+  }
+
+  async function batchIdOf(productId: string, batchNumber: string): Promise<string> {
+    const row = await owner.stockBatch.findUnique({
+      where: {
+        branchId_productId_batchNumber: { branchId: branchA, productId, batchNumber },
+      },
+    });
+    expect(row).not.toBeNull();
+    return row!.id;
+  }
+
+  async function saleMovements(
+    productId: string,
+    saleId: string,
+  ): Promise<{ batchId: string | null; quantityDelta: string }[]> {
+    const rows = await owner.stockMovement.findMany({
+      where: {
+        tenantId: tenantA,
+        branchId: branchA,
+        productId,
+        reason: 'SALE',
+        referenceType: 'sale',
+        referenceId: saleId,
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { batchId: true, quantityDelta: true },
+    });
+    return rows.map((row) => ({
+      batchId: row.batchId,
+      quantityDelta: row.quantityDelta.toFixed(3),
+    }));
+  }
+
+  it('sells the batch that expires soonest and records which batch left', async () => {
+    const productId = await newProduct('Batch order');
+    // received in the opposite order to their expiry, so a first-in-first-out rule would pick the wrong one
+    await receiveBatch(productId, 'LATE', '2028-12-31', '10');
+    await receiveBatch(productId, 'SOON', '2027-01-31', '10');
+
+    const response = await sell(branchA, { lines: [{ productId, quantity: '4' }] });
+    expect(response.status).toBe(201);
+
+    const movements = await saleMovements(productId, response.body.data.id);
+    expect(movements).toEqual([
+      { batchId: await batchIdOf(productId, 'SOON'), quantityDelta: '-4.000' },
+    ]);
+    expect(await batchesOf(productId)).toEqual({ LATE: '10.000', SOON: '6.000' });
+  });
+
+  it('spreads a line across batches when the first one runs out', async () => {
+    const productId = await newProduct('Batch split');
+    await receiveBatch(productId, 'SOON', '2027-02-28', '2');
+    await receiveBatch(productId, 'LATE', '2028-06-30', '5');
+
+    const response = await sell(branchA, { lines: [{ productId, quantity: '3' }] });
+    expect(response.status).toBe(201);
+
+    const movements = await saleMovements(productId, response.body.data.id);
+    expect(movements).toEqual([
+      { batchId: await batchIdOf(productId, 'SOON'), quantityDelta: '-2.000' },
+      { batchId: await batchIdOf(productId, 'LATE'), quantityDelta: '-1.000' },
+    ]);
+    expect(await batchesOf(productId)).toEqual({ LATE: '4.000', SOON: '0.000' });
+  });
+
+  it('takes the batch the operator names even when another expires sooner', async () => {
+    const productId = await newProduct('Batch override');
+    await receiveBatch(productId, 'SOON', '2027-03-31', '5');
+    await receiveBatch(productId, 'LATE', '2028-09-30', '5');
+    const late = await batchIdOf(productId, 'LATE');
+
+    const response = await sell(branchA, {
+      lines: [{ productId, quantity: '2', batchId: late }],
+    });
+    expect(response.status).toBe(201);
+
+    const movements = await saleMovements(productId, response.body.data.id);
+    expect(movements).toEqual([{ batchId: late, quantityDelta: '-2.000' }]);
+    expect(await batchesOf(productId)).toEqual({ LATE: '3.000', SOON: '5.000' });
+  });
+
+  it('refuses a batch that is not this product at this branch', async () => {
+    const productId = await newProduct('Batch foreign');
+    const otherId = await newProduct('Batch foreign other');
+    await receiveBatch(productId, 'OWN', '2027-04-30', '5');
+    await receiveBatch(otherId, 'OTHER', '2027-04-30', '5');
+
+    const response = await sell(branchA, {
+      lines: [{ productId, quantity: '1', batchId: await batchIdOf(otherId, 'OTHER') }],
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/is not a batch of/);
+  });
+
+  it('refuses a batch that cannot cover the line, and writes nothing', async () => {
+    const productId = await newProduct('Batch short');
+    // the shelf holds enough for the line, so the refusal has to come from the named batch rather than the shelf
+    await receiveBatch(productId, 'SOON', '2027-05-31', '2');
+    await receiveBatch(productId, 'LATE', '2028-10-31', '5');
+    const before = await salesCount();
+    const onHand = await stockOf(productId);
+
+    const response = await sell(branchA, {
+      lines: [{ productId, quantity: '3', batchId: await batchIdOf(productId, 'SOON') }],
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/Not enough stock of .* in batch SOON/);
+    expect(await salesCount()).toBe(before);
+    expect(await stockOf(productId)).toBe(onHand);
+    expect(await batchesOf(productId)).toEqual({ LATE: '5.000', SOON: '2.000' });
+  });
+
+  it('puts the stock back into the batches it came from when a sale is voided', async () => {
+    const productId = await newProduct('Batch void');
+    await receiveBatch(productId, 'SOON', '2027-06-30', '5');
+    await receiveBatch(productId, 'LATE', '2028-11-30', '5');
+
+    const sale = await sell(branchA, { lines: [{ productId, quantity: '3' }] });
+    expect(sale.status).toBe(201);
+    expect(await batchesOf(productId)).toEqual({ LATE: '5.000', SOON: '2.000' });
+
+    const voided = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/sales/${sale.body.data.id}/void`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({});
+
+    expect(voided.status).toBe(200);
+    expect(await batchesOf(productId)).toEqual({ LATE: '5.000', SOON: '5.000' });
+    expect(await stockOf(productId)).toBe('10.000');
+  });
 });
