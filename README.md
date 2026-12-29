@@ -46,6 +46,12 @@ The API listens on `PORT` (default 3000).
 curl -i http://localhost:3000/health
 ```
 
+To see it actually serve a request end to end, `scripts/smoke.sh` starts the built API against the local database,
+waits for it, and calls four routes: health, branches, the payables reading and a branch's day close. It needs
+`DATABASE_URL`, `APP_DATABASE_URL` and a tenant to talk to; `scripts/smoke-fixtures.js` creates a throwaway tenant,
+user, membership and branch and prints their ids, which the smoke script reads. Both are development aids, not part
+of the API.
+
 `200` with `{"status":"ok", ...}` means the application and the database are both up. `503` with `"status":"error"`
 means the database is unreachable.
 

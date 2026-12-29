@@ -4887,3 +4887,74 @@ not interchangeable. The repository's local `user.name` and `user.email` were al
 2. **The three open questions are unchanged**, and nothing new was built while they wait.
 
 **Next task:** none until the owner answers.
+
+## Cycle 63: 29 December 2026, 09:40-10:10 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-062, the three parked questions answered and the API proven to serve
+
+**Why this task.** Three questions were put to the owner and stayed open: which batch a sale takes, how a return is
+refunded, and which payment methods the counter accepts. Waiting on them stopped the build. They are answered in
+`DECISIONS.md` as stated assumptions, each with its reasoning, the place in the code it touches, and what would
+change if his answer differs, so a different answer is a contained change rather than a rewrite. Separately, a
+backend that has never answered a request is a claim rather than a fact, so this cycle also proves the built
+application starts and serves.
+
+**Scope completed:**
+
+- `DECISIONS.md` at the repository root: the three decisions, their reasoning, where each one lives in the code, and
+  what changes if the owner answers differently.
+- `scripts/smoke-fixtures.js`: creates a throwaway tenant, user, membership and branch, so the running API has
+  something to read, and prints their ids.
+- `scripts/smoke.sh`: builds nothing, starts the compiled application on a spare port, waits for it, and calls four
+  routes end to end, then stops it.
+- `README.md`: a paragraph under "Check" saying what the two scripts are and that they are development aids.
+
+**Files changed:**
+
+- `DECISIONS.md` (new)
+- `scripts/smoke.sh` (new)
+- `scripts/smoke-fixtures.js` (new)
+- `README.md` (the Check section)
+- `PROGRESS.md` (this entry, and the commit identity line at the top of the file, which still named the old address)
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                                                      |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| The three questions are answered in text | `DECISIONS.md`, one section each, with reasoning and what would change                      |
+| Each decision names where it lives       | A "Where" line per decision, naming the service and the field                               |
+| The application starts                   | Startup log: Prisma connected as the application role, Nest started, listening on port 3210 |
+| It serves a request                      | `GET /health` 200, `{"status":"ok",...,"database":{"status":"up",...}}`                     |
+| It serves data through the tenant guard  | `GET /branches` 200, the fixture branch `MAIN`                                              |
+| A report answers                         | `GET /reports/payables` 200, `{"data":[]}`                                                  |
+| A report with a day window answers       | `GET /reports/branches/:id/day-close` 200, `day` `2026-12-29`, `cashReconciled` false       |
+| Checks green                             | See below                                                                                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                                                |
+| -------------------------- | ----------------------------------------------------- |
+| `npm run test`             | 35 suites, 374 tests passed                           |
+| `npm run test:integration` | 40 suites, 343 tests passed                           |
+| `npm run lint`             | Clean                                                 |
+| `npm run typecheck`        | Clean                                                 |
+| `npm run format:check`     | Clean                                                 |
+| `npm run build`            | Clean                                                 |
+| `sh scripts/smoke.sh`      | health 200, branches 200, payables 200, day close 200 |
+
+**Full-diff review result:** One document at the root, two development scripts, one README paragraph, this entry, and
+one corrected line in the header of this file. No application code, no migration, no dependency, no API change.
+
+**Blockers / risks:**
+
+1. **The three decisions are assumptions, not his answers.** They are written to be reversed cheaply and the file
+   says so at the top. If he answers differently, the change is local to the place each section names.
+2. **The smoke script is not a test.** It proves the process starts and four routes answer; the suites still own
+   behaviour. It is not wired into CI, because it needs a database and a port.
+3. **D2 (offline invoice numbering), D3 (medicine catalogue source), D4 (subscription payments) and the
+   `class-validator` approval remain open** with the owner. Nothing in this cycle depends on them.
+
+**Next task:** the first feature the decisions unblock: taking stock for a sale line by expiry, with the operator
+override, then the same rule on receiving.
