@@ -235,6 +235,31 @@ export class StockService {
 
       let batchId: string | null = null;
       if (input.batchNumber !== undefined) {
+        // A box that has already expired is not received: taking it in would put it on the shelf beside usable
+        // stock and only the expiry order stands between it and a customer.
+        const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+        if (input.expiryDate !== undefined && input.expiryDate < today) {
+          throw new ConflictException(
+            `Batch ${input.batchNumber} expired on ${input.expiryDate} and cannot be received`,
+          );
+        }
+
+        // The same batch number at a different expiry is two batches wearing one label, so it is refused rather
+        // than merged: the shelf would otherwise carry a date that only half its boxes have.
+        const onShelf = await tx.stockBatch.findFirst({
+          where: { tenantId, branchId, productId: input.productId, batchNumber: input.batchNumber },
+          select: { id: true, expiryDate: true },
+        });
+        if (onShelf && input.expiryDate !== undefined) {
+          const stored =
+            onShelf.expiryDate === null ? null : onShelf.expiryDate.toISOString().slice(0, 10);
+          if (stored !== input.expiryDate) {
+            throw new ConflictException(
+              `Batch ${input.batchNumber} is already on the shelf with expiry ${stored ?? 'no date'}, and this receipt says ${input.expiryDate}`,
+            );
+          }
+        }
+
         const batch = await tx.stockBatch.upsert({
           where: {
             branchId_productId_batchNumber: {

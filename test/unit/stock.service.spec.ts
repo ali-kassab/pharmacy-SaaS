@@ -29,7 +29,10 @@ function baseTx(overrides: Record<string, unknown> = {}) {
       })),
       update: jest.fn(),
     },
-    stockBatch: { upsert: jest.fn().mockResolvedValue({ id: 'batch-1' }) },
+    stockBatch: {
+      upsert: jest.fn().mockResolvedValue({ id: 'batch-1' }),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
     stockMovement: { create: jest.fn().mockResolvedValue({ id: 'movement-1' }) },
     ...overrides,
   };
@@ -95,6 +98,73 @@ describe('StockService', () => {
     expect(tx.stockMovement.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ batchId: 'batch-1' }),
     });
+  });
+
+  it('refuses a batch that expired before today', async () => {
+    const tx = baseTx();
+    const service = serviceWith(tx);
+
+    await expect(
+      service.receive(TENANT, BRANCH, {
+        productId: PRODUCT,
+        quantity: '5',
+        batchNumber: 'OLD',
+        expiryDate: '2020-01-31',
+      }),
+    ).rejects.toThrow(/Batch OLD expired on 2020-01-31 and cannot be received/);
+
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+    expect(tx.stockBatch.upsert).not.toHaveBeenCalled();
+  });
+
+  it('refuses a batch number that is already on the shelf at another expiry', async () => {
+    const tx = baseTx({
+      stockBatch: {
+        upsert: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'batch-1',
+          expiryDate: new Date('2027-06-30T00:00:00.000Z'),
+        }),
+      },
+    });
+    const service = serviceWith(tx);
+
+    await expect(
+      service.receive(TENANT, BRANCH, {
+        productId: PRODUCT,
+        quantity: '5',
+        batchNumber: 'B-1',
+        expiryDate: '2027-12-31',
+      }),
+    ).rejects.toThrow(
+      /Batch B-1 is already on the shelf with expiry 2027-06-30, and this receipt says 2027-12-31/,
+    );
+
+    expect(tx.stockMovement.create).not.toHaveBeenCalled();
+  });
+
+  it('receives more of a batch that is already on the shelf at the same expiry', async () => {
+    const tx = baseTx({
+      stockBatch: {
+        upsert: jest.fn().mockResolvedValue({ id: 'batch-1' }),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'batch-1',
+          expiryDate: new Date('2027-06-30T00:00:00.000Z'),
+        }),
+      },
+    });
+    const service = serviceWith(tx);
+
+    await service.receive(TENANT, BRANCH, {
+      productId: PRODUCT,
+      quantity: '5',
+      batchNumber: 'B-1',
+      expiryDate: '2027-06-30',
+    });
+
+    expect(tx.stockBatch.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { quantity: { increment: expect.any(Prisma.Decimal) } } }),
+    );
   });
 
   it('refuses an adjustment that would take stock below zero', async () => {
@@ -323,7 +393,7 @@ describe('StockService.transfer', () => {
 
   describe('batches', () => {
     function batchesTx(findMany: jest.Mock) {
-      return baseTx({ stockBatch: { upsert: jest.fn(), findMany } });
+      return baseTx({ stockBatch: { upsert: jest.fn(), findFirst: jest.fn(), findMany } });
     }
 
     it('returns batches soonest expiry first with the expiry as a calendar day', async () => {

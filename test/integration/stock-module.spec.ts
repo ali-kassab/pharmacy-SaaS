@@ -339,16 +339,18 @@ describe('stock module (integration)', () => {
   });
 
   it('lists batches soonest expiry first, expired ones flagged', async () => {
-    await request(app.getHttpServer())
-      .post(`/branches/${branchA}/stock/receive`)
-      .set('x-dev-user-id', memberOfA)
-      .set('x-tenant-id', tenantA)
-      .send({
+    // An expired batch can no longer be received through the API, so the fixture writes the row directly: this is
+    // what a batch that has been on the shelf since last year looks like.
+    await owner.stockBatch.create({
+      data: {
+        tenantId: tenantA,
+        branchId: branchA,
         productId: productA,
-        quantity: '1.000',
         batchNumber: 'OLD',
-        expiryDate: '2020-01-31',
-      });
+        expiryDate: new Date('2020-01-31T00:00:00.000Z'),
+        quantity: '1.000',
+      },
+    });
     await request(app.getHttpServer())
       .post(`/branches/${branchA}/stock/receive`)
       .set('x-dev-user-id', memberOfA)
@@ -423,5 +425,68 @@ describe('stock module (integration)', () => {
       .set('x-dev-user-id', memberOfB)
       .set('x-tenant-id', tenantB);
     expect(foreign.status).toBe(404);
+  });
+
+  it('refuses to receive a batch that has already expired', async () => {
+    const response = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '5.000',
+      batchNumber: 'EXPIRED',
+      expiryDate: '2021-05-31',
+    });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(
+      /Batch EXPIRED expired on 2021-05-31 and cannot be received/,
+    );
+
+    const row = await owner.stockBatch.findFirst({
+      where: { tenantId: tenantA, branchId: branchA, batchNumber: 'EXPIRED' },
+    });
+    expect(row).toBeNull();
+  });
+
+  it('refuses a batch number that is already on the shelf at another expiry', async () => {
+    const first = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '4.000',
+      batchNumber: 'TWICE',
+      expiryDate: '2029-03-31',
+    });
+    expect(first.status).toBe(201);
+
+    const second = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '4.000',
+      batchNumber: 'TWICE',
+      expiryDate: '2029-09-30',
+    });
+
+    expect(second.status).toBe(409);
+    expect(second.body.message).toMatch(
+      /Batch TWICE is already on the shelf with expiry 2029-03-31, and this receipt says 2029-09-30/,
+    );
+
+    const row = await owner.stockBatch.findFirst({
+      where: { tenantId: tenantA, branchId: branchA, batchNumber: 'TWICE' },
+    });
+    expect(row!.quantity.toFixed(3)).toBe('4.000');
+    expect(row!.expiryDate!.toISOString().slice(0, 10)).toBe('2029-03-31');
+  });
+
+  it('adds to a batch already on the shelf when the expiry matches', async () => {
+    const response = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: productA,
+      quantity: '6.000',
+      batchNumber: 'TWICE',
+      expiryDate: '2029-03-31',
+    });
+
+    expect(response.status).toBe(201);
+
+    const row = await owner.stockBatch.findFirst({
+      where: { tenantId: tenantA, branchId: branchA, batchNumber: 'TWICE' },
+    });
+    expect(row!.quantity.toFixed(3)).toBe('10.000');
   });
 });

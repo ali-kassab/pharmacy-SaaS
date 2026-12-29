@@ -5030,3 +5030,66 @@ dependency, no change to an existing route's shape beyond an optional field.
    batch or a duplicate batch number at a different expiry.
 
 **Next task:** the same expiry rule on the receiving side, then counter payments (cash and card), then returns.
+
+## Cycle 65: 29 December 2026, 14:14-14:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-064, a receipt refuses an expired batch and a batch number wearing two expiries
+
+**Why this task.** The sale side now sells the batch that expires soonest and never one that has already expired, but
+nothing stopped the shelf taking an expired box in. A receipt of a batch dated last year put a box on the shelf that
+could not be sold and that the counter would be told was simply short of stock. And because a receipt upserts on the
+batch number, two deliveries carrying the same number at different dates merged into one row, so the shelf held a date
+that only half its boxes had. Both are the same mistake seen from the receiving end.
+
+**Scope completed:** a receipt whose batch expiry day has passed is refused with `409` naming the batch and the date,
+and nothing is written. A receipt whose batch number is already on the shelf at a different expiry is refused, naming
+the date the shelf holds and the date the receipt claims; the same number at the same expiry still adds to the batch as
+before. A receipt that names no expiry still adds to an existing batch, because it is not claiming a date.
+
+**Files changed:**
+
+- `src/stock/stock.service.ts`: the two refusals in `receive`.
+- `test/unit/stock.service.spec.ts`: three cases, the expired batch, the reused number, and the matching expiry.
+- `test/integration/stock-module.spec.ts`: three cases over the API, plus the expired-batch fixture now written
+  directly, since the API no longer accepts one.
+- `docs/api-routes.md`: the receive row says an expired batch is refused.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                         | Result                                                                              |
+| --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| An expired batch is not received              | `409`, `Batch EXPIRED expired on 2021-05-31 and cannot be received`, no row written |
+| A batch number at another expiry is refused   | `409`, names the shelf's `2029-03-31` against the receipt's `2029-09-30`            |
+| The shelf is unchanged by the refusal         | The batch row still holds `4.000` at its original date                              |
+| The same number at the same expiry still adds | Second receipt `201`, quantity `10.000`                                             |
+| The batch list still flags an expired batch   | The fixture row reads `expired: true`, listed first                                 |
+| Checks green                                  | See below                                                                           |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 35 suites, 383 tests passed |
+| `npm run test:integration` | 40 suites, 352 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One source file, two test files, one document and this entry. No migration, no dependency,
+no route change.
+
+**Blockers / risks:**
+
+1. **A receipt that names no expiry is still accepted.** It cannot be refused without refusing every undated delivery,
+   but it means a batch number can arrive dated and later arrive undated without complaint.
+2. **The expiry comparison is the display timezone's day**, which is the same rule the batch list and the sale use, so
+   a box dated today is received today and refused tomorrow.
+3. **Nothing writes off stock that has expired.** It sits on the shelf, unsellable, and the expiry report is the only
+   place that shows it.
+
+**Next task:** the refusal message on the sale side. A counter holding only expired stock is told "not enough stock"
+when the truth is "this is expired"; the message must name the batch and the date.

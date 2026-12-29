@@ -69,7 +69,7 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 | GET    | `/branches/:branchId/stock/movements` | product, window, limit            | Movements, newest first                              |
 | GET    | `/branches/:branchId/stock/low`       | threshold (required), limit       | Products at or below the threshold, lowest first     |
 | GET    | `/branches/:branchId/stock/ledger`    | product (required), window        | One product's movements with the quantity after each |
-| POST   | `/branches/:branchId/stock/receive`   | product, quantity, optional batch | The stock line, `201`                                |
+| POST   | `/branches/:branchId/stock/receive`   | product, quantity, optional batch | The stock line, `201`; an expired batch is refused   |
 | POST   | `/branches/:branchId/stock/transfer`  | product, quantity, to branch      | The stock line, `200`                                |
 | POST   | `/branches/:branchId/stock/adjust`    | product, quantity, reason         | The stock line, `200`                                |
 
