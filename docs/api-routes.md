@@ -49,16 +49,17 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## Sales, at one branch
 
-| Method | Path                                   | Takes                                                                | Returns                                              |
-| ------ | -------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
-| GET    | `/branches/:branchId/sales`            | window, customer, limit                                              | Sales, newest first                                  |
-| GET    | `/branches/:branchId/sales/summary`    | window                                                               | Count, gross, discounts, net for the window          |
-| GET    | `/branches/:branchId/sales/by-product` | window                                                               | Quantity and money per product                       |
-| GET    | `/branches/:branchId/sales/by-day`     | window                                                               | Count and money per Cairo day                        |
-| GET    | `/branches/:branchId/sales/voided`     | window                                                               | Voided sales with who voided them and when           |
-| GET    | `/branches/:branchId/sales/:id`        | UUID                                                                 | One sale with its lines                              |
-| POST   | `/branches/:branchId/sales`            | optional customer, lines, optional batch per line, optional payments | The sale, `201`; the stock leaves in the same breath |
-| POST   | `/branches/:branchId/sales/:id/void`   | none                                                                 | The voided sale, `200`; the stock returns            |
+| Method | Path                                    | Takes                                                                | Returns                                              |
+| ------ | --------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
+| GET    | `/branches/:branchId/sales`             | window, customer, limit                                              | Sales, newest first                                  |
+| GET    | `/branches/:branchId/sales/summary`     | window                                                               | Count, gross, discounts, net for the window          |
+| GET    | `/branches/:branchId/sales/by-product`  | window                                                               | Quantity and money per product                       |
+| GET    | `/branches/:branchId/sales/by-day`      | window                                                               | Count and money per Cairo day                        |
+| GET    | `/branches/:branchId/sales/voided`      | window                                                               | Voided sales with who voided them and when           |
+| GET    | `/branches/:branchId/sales/:id`         | UUID                                                                 | One sale with its lines                              |
+| POST   | `/branches/:branchId/sales`             | optional customer, lines, optional batch per line, optional payments | The sale, `201`; the stock leaves in the same breath |
+| POST   | `/branches/:branchId/sales/:id/void`    | none                                                                 | The voided sale, `200`; the stock returns            |
+| POST   | `/branches/:branchId/sales/:id/returns` | lines, reason, optional refund method                                | The return, `201`; the stock returns to its batches  |
 
 ## Stock, at one branch
 

@@ -382,6 +382,7 @@ model Product {
   stockBatches         StockBatch[]
   stockMovements       StockMovement[]
   saleLines            SaleLine[]
+  saleReturnLines      SaleReturnLine[]
   purchaseOrderLines   PurchaseOrderLine[]
   supplierPriceQuotes  SupplierPriceQuote[]
   purchaseInvoiceLines PurchaseInvoiceLine[]
@@ -490,6 +491,7 @@ model Sale {
   customer Customer?  @relation(fields: [customerId, tenantId], references: [id, tenantId], onDelete: Restrict)
   lines    SaleLine[]
   payments SalePayment[]
+  returns  SaleReturn[]
 
   @@unique([id, tenantId])
   @@index([tenantId, createdAt])
@@ -504,6 +506,50 @@ model Sale {
 enum PaymentMethod {
   CASH
   CARD
+}
+
+/** Where the money goes back to. Store credit is the fallback when the sale cannot say how it was paid. */
+enum RefundMethod {
+  CASH
+  CARD
+  STORE_CREDIT
+}
+
+model SaleReturn {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  tenantId     String       @map("tenant_id") @db.Uuid
+  branchId     String       @map("branch_id") @db.Uuid
+  saleId       String       @map("sale_id") @db.Uuid
+  refundMethod RefundMethod @map("refund_method")
+  refundAmount Decimal      @map("refund_amount") @db.Decimal(14, 2)
+  reason       String       @db.VarChar(200)
+  createdBy    String?      @map("created_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sale  Sale            @relation(fields: [saleId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines SaleReturnLine[]
+
+  @@unique([id, tenantId])
+  @@index([tenantId, saleId])
+  @@index([tenantId, createdAt])
+  @@map("sale_return")
+}
+
+model SaleReturnLine {
+  id        String  @id @default(uuid(7)) @db.Uuid
+  tenantId  String  @map("tenant_id") @db.Uuid
+  returnId  String  @map("return_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  quantity  Decimal @db.Decimal(14, 3)
+  unitPrice Decimal @map("unit_price") @db.Decimal(14, 4)
+  discount  Decimal @default(0) @db.Decimal(14, 2)
+  lineTotal Decimal @map("line_total") @db.Decimal(14, 2)
+
+  return_ SaleReturn @relation(fields: [returnId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product    @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, returnId])
+  @@map("sale_return_line")
 }
 
 model SalePayment {

@@ -5232,3 +5232,77 @@ entry. The API gains an optional field and a new array in the sale response; not
 
 **Next task:** returns, refunding to the original method when the sale is found and to store credit when it is not, with
 the reason recorded. That is the last of the three decisions to build.
+
+## Cycle 68: 29 December 2026, 23:14-23:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-067, a return gives the money back to the method that paid, and the stock back to its batch
+
+**Why this task.** This is decision 2 in `DECISIONS.md`, and the last of the three to build. Until now the only way to
+undo a sale was to void the whole thing, which is right for a mistaken sale and wrong for a customer bringing back one
+box. A return has to record what came back, what it was worth, where the money went and why, without editing the sale
+that took it.
+
+**Scope completed:** `POST /branches/:branchId/sales/:id/returns` records a return against a completed sale: the lines
+returned, a required reason, and a refund method. The method is the sale's own tender when every tender agreed, and
+`STORE_CREDIT` when the sale was split across cash and card or recorded no tender, because a split sale cannot say which
+tender paid for the box that came back; the operator may name the method instead. What is refunded is the sale line's
+own price and its own discount, prorated over the returned quantity, so a return cannot give back more than was paid. A
+product can be returned only up to what the sale still has unreturned, counting earlier returns. The stock goes back to
+the shelf and to the batches it left, read from the sale's own movements, the same way a void does it. A voided sale
+cannot be returned, and the audit log records the return with its amount, method and reason.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `RefundMethod` enum, the `SaleReturn` and `SaleReturnLine` models, and their relations.
+- `prisma/migrations/20261229201500_sale_return/migration.sql`: both tables, their keys and indexes, positive-quantity
+  and non-negative-refund checks, tenant policies, and the grant that withholds update and delete.
+- `src/sales/sale-returns.dto.ts`: the return body, validated.
+- `src/sales/sales.service.ts`: `createReturn`, with the pricing, the method rule, the stock restore and the audit.
+- `src/sales/sales.controller.ts`: the route.
+- `test/unit/sale-returns.dto.spec.ts`: five cases for the body.
+- `test/integration/sale-returns-module.spec.ts`: eight cases over the API.
+- `DECISIONS.md`, `docs/data-model.md`, `docs/api-routes.md`: what was built and where it lives.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                      | Result                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------ |
+| A cash sale refunds to cash                | `201`, `refundMethod: CASH`, `refundAmount: 24.00` for two of three boxes      |
+| The stock goes back to its batch           | Shelf `7.000` to `9.000`, the same batch `7.000` to `9.000`                    |
+| A split sale refunds to store credit       | `201`, `refundMethod: STORE_CREDIT`                                            |
+| The operator can name the method           | `201`, `STORE_CREDIT` on a card sale                                           |
+| The discount is refunded proportionally    | Two boxes at `10.00` with `4.00` off: one back refunds `8.00`, discount `2.00` |
+| Over-returning is refused                  | `409`, `Only 0.000 of ... is left to return on this sale`                      |
+| A product the sale did not sell is refused | `409`, `This sale did not sell the product`                                    |
+| A voided sale cannot be returned           | `409`, `A voided sale cannot be returned`                                      |
+| A return without a reason is refused       | `400`, `reason is required and must be at least 3 characters`                  |
+| Checks green                               | See below                                                                      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 36 suites, 398 tests passed |
+| `npm run test:integration` | 41 suites, 368 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two new source files and two changed, two new test files, three
+documents and this entry. One new route; nothing existing changes shape.
+
+**Blockers / risks:**
+
+1. **A return needs the sale.** The decision's other half, a customer who lost the receipt and gets store credit because
+   the sale cannot be found, is not built: the route takes a sale id. That is its own task.
+2. **Store credit is a method, not a balance.** A `STORE_CREDIT` return records where the money went but there is no
+   customer credit ledger to spend it from yet.
+3. **A return cannot be reversed.** The application role may insert but not update or delete, so a mistyped return waits
+   for a policy rather than an edit, the same as every other money record here.
+
+**Next task:** the receipt-less return, store credit against a customer, or the day close reconciling cash now that the
+tenders exist. The first is what the decision still owes.

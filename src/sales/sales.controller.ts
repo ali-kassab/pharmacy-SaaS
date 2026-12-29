@@ -15,6 +15,7 @@ import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-c
 import {
   DailySalesView,
   ProductSalesView,
+  SaleReturnView,
   SaleSummaryView,
   SaleView,
   SalesService,
@@ -106,6 +107,22 @@ export class SalesController {
   }
 
   /** Void a completed sale: the stock returns to the shelf and the sale stops counting as revenue. */
+  @Post(':id/returns')
+  async createReturn(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ data: SaleReturnView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return {
+      data: await this.sales.createReturn(context.tenantId, context.userId, branchId, id, body),
+    };
+  }
+
   @Post(':id/void')
   @HttpCode(200)
   async void(

@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { DISPLAY_TIME_ZONE, parseListSalesQuery, parseSalesWindow } from './sales-query.dto';
+import { parseCreateReturn } from './sale-returns.dto';
 import { parseCreateSale } from './sales.dto';
 
 export interface SaleLineView {
@@ -92,6 +93,26 @@ export interface CustomerSaleView {
   total: string;
   createdAt: Date;
   lineCount: number;
+}
+
+export interface SaleReturnLineView {
+  productId: string;
+  productName: string;
+  quantity: string;
+  unitPrice: string;
+  discount: string;
+  lineTotal: string;
+}
+
+export interface SaleReturnView {
+  id: string;
+  saleId: string;
+  branchId: string;
+  refundMethod: string;
+  refundAmount: string;
+  reason: string;
+  createdAt: Date;
+  lines: SaleReturnLineView[];
 }
 
 export interface SalePaymentView {
@@ -543,6 +564,233 @@ export class SalesService {
       );
 
       return this.loadSale(tx, tenantId, branchId, saleId);
+    });
+  }
+
+  /**
+   * Takes goods back and gives the money back, as a record rather than an edit of the sale.
+   *
+   * The decision and its reasoning are in DECISIONS.md: the refund goes back to the method that paid when the sale can
+   * say what that was, and to store credit when it cannot. A sale split across cash and card cannot say which tender
+   * the returned box was paid with, so it falls to store credit, and the reason says so. The operator may name the
+   * method, and the reason is recorded either way.
+   *
+   * What is refunded is the sale line's own price and its own discount, prorated over the quantity that came back, so
+   * a return can never refund more than the customer paid for those boxes. A product can be returned only up to what
+   * the sale still has unreturned.
+   *
+   * The stock goes back to the shelf and to the batches it left, read from the sale's own movements, in the same way a
+   * void does it.
+   */
+  async createReturn(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    saleId: string,
+    body: unknown,
+  ): Promise<SaleReturnView> {
+    const input = parseCreateReturn(body);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const sale = await tx.sale.findFirst({
+        where: { id: saleId, tenantId, branchId },
+        select: {
+          id: true,
+          status: true,
+          lines: {
+            select: {
+              productId: true,
+              quantity: true,
+              unitPrice: true,
+              discount: true,
+              product: { select: { name: true } },
+            },
+          },
+          payments: { select: { method: true } },
+        },
+      });
+      if (!sale) {
+        throw new NotFoundException('Sale not found');
+      }
+      if (sale.status !== 'COMPLETED') {
+        throw new ConflictException(
+          'A voided sale cannot be returned; the void already put the stock back',
+        );
+      }
+
+      const alreadyReturned = await tx.saleReturn.findMany({
+        where: { tenantId, saleId },
+        select: { lines: { select: { productId: true, quantity: true } } },
+      });
+      const returnedByProduct = new Map<string, Prisma.Decimal>();
+      for (const entry of alreadyReturned) {
+        for (const line of entry.lines) {
+          returnedByProduct.set(
+            line.productId,
+            (returnedByProduct.get(line.productId) ?? new Prisma.Decimal(0)).plus(line.quantity),
+          );
+        }
+      }
+
+      const priced = input.lines.map((line) => {
+        const sold = sale.lines.find((candidate) => candidate.productId === line.productId);
+        if (!sold) {
+          throw new ConflictException(`This sale did not sell the product ${line.productId}`);
+        }
+        const quantity = new Prisma.Decimal(line.quantity);
+        const returned = returnedByProduct.get(line.productId) ?? new Prisma.Decimal(0);
+        const remaining = sold.quantity.minus(returned);
+        if (quantity.greaterThan(remaining)) {
+          throw new ConflictException(
+            `Only ${remaining.toFixed(3)} of ${sold.product.name} is left to return on this sale, ${quantity.toFixed(3)} asked for`,
+          );
+        }
+
+        const gross = quantity.mul(sold.unitPrice);
+        const discount = toMoney(sold.discount.mul(quantity).div(sold.quantity));
+        return {
+          productId: line.productId,
+          productName: sold.product.name,
+          quantity,
+          unitPrice: sold.unitPrice,
+          discount,
+          lineTotal: toMoney(gross.minus(discount)),
+        };
+      });
+
+      const refundAmount = toMoney(
+        priced.reduce((sum, line) => sum.plus(line.lineTotal), new Prisma.Decimal(0)),
+      );
+
+      const tenders = new Set(sale.payments.map((payment) => payment.method));
+      const refundMethod =
+        input.refundMethod ?? (tenders.size === 1 ? [...tenders][0]! : ('STORE_CREDIT' as const));
+
+      const created = await tx.saleReturn.create({
+        data: {
+          tenantId,
+          branchId,
+          saleId,
+          refundMethod,
+          refundAmount,
+          reason: input.reason,
+          createdBy: actorUserId,
+        },
+        select: { id: true, createdAt: true },
+      });
+
+      await tx.saleReturnLine.createMany({
+        data: priced.map((line) => ({
+          tenantId,
+          returnId: created.id,
+          productId: line.productId,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          discount: line.discount,
+          lineTotal: line.lineTotal,
+        })),
+      });
+
+      for (const line of priced) {
+        await tx.stockItem.upsert({
+          where: { branchId_productId: { branchId, productId: line.productId } },
+          create: {
+            tenantId,
+            branchId,
+            productId: line.productId,
+            quantity: line.quantity,
+          },
+          update: { quantity: { increment: line.quantity } },
+        });
+
+        const sold = await tx.stockMovement.findMany({
+          where: {
+            tenantId,
+            branchId,
+            productId: line.productId,
+            reason: 'SALE',
+            referenceType: 'sale',
+            referenceId: saleId,
+          },
+          orderBy: { createdAt: 'asc' },
+          select: { batchId: true, quantityDelta: true },
+        });
+
+        let remaining = line.quantity;
+        const entries: { batchId: string | null; quantity: Prisma.Decimal }[] = [];
+        for (const movement of sold) {
+          if (remaining.lessThanOrEqualTo(0)) {
+            break;
+          }
+          const took = movement.quantityDelta.negated();
+          const back = remaining.lessThan(took) ? remaining : took;
+          entries.push({ batchId: movement.batchId, quantity: back });
+          remaining = remaining.minus(back);
+        }
+        if (remaining.greaterThan(0)) {
+          entries.push({ batchId: null, quantity: remaining });
+        }
+
+        for (const entry of entries) {
+          if (entry.batchId !== null) {
+            await tx.stockBatch.updateMany({
+              where: { id: entry.batchId, tenantId, branchId },
+              data: { quantity: { increment: entry.quantity } },
+            });
+          }
+          await tx.stockMovement.create({
+            data: {
+              tenantId,
+              branchId,
+              productId: line.productId,
+              batchId: entry.batchId,
+              quantityDelta: entry.quantity,
+              reason: 'RETURN',
+              referenceType: 'sale_return',
+              referenceId: created.id,
+              createdBy: actorUserId,
+            },
+          });
+        }
+      }
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'sale.returned',
+          entityType: 'sale_return',
+          entityId: created.id,
+          metadata: {
+            saleId,
+            refundAmount: refundAmount.toFixed(2),
+            refundMethod,
+            reason: input.reason,
+          },
+        },
+        tx,
+      );
+
+      return {
+        id: created.id,
+        saleId,
+        branchId,
+        refundMethod,
+        refundAmount: refundAmount.toFixed(2),
+        reason: input.reason,
+        createdAt: created.createdAt,
+        lines: priced.map((line) => ({
+          productId: line.productId,
+          productName: line.productName,
+          quantity: line.quantity.toFixed(3),
+          unitPrice: line.unitPrice.toFixed(4),
+          discount: line.discount.toFixed(2),
+          lineTotal: line.lineTotal.toFixed(2),
+        })),
+      };
     });
   }
 

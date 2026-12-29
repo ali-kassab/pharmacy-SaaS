@@ -42,6 +42,14 @@ return records one method. Nothing else in the model moves.
 
 **Where:** the return record and the refund it writes, once counter payments exist to refund to.
 
+**What it does now that it is built:** `sale_return` records a return against the sale it came from, with the refund
+method, the amount, the reason and who took it back. The method is the sale's own tender when every tender agreed, and
+`STORE_CREDIT` when the sale was split across cash and card or recorded no tender, because a split sale cannot say which
+tender paid for the box that came back; the operator may name the method instead. The refund is the sale line's own
+price and its own discount, prorated over the returned quantity, so a return can never give back more than was paid. A
+product can be returned only up to what the sale still has unreturned, and the stock goes back to the batches it left,
+read from the sale's own movements.
+
 ## 3. Which payment methods the counter accepts
 
 **Decision:** cash and card, modelled as an enum so a third method is a value rather than a migration.
