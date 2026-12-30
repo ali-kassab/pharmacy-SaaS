@@ -5306,3 +5306,71 @@ documents and this entry. One new route; nothing existing changes shape.
 
 **Next task:** the receipt-less return, store credit against a customer, or the day close reconciling cash now that the
 tenders exist. The first is what the decision still owes.
+
+## Cycle 69: 30 December 2026, 02:14-02:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-068, store credit for a customer whose sale cannot be found
+
+**Why this task.** Decision 2 in `DECISIONS.md` has two halves, and only the first was built. A return against a known
+sale refunds to the method that paid; the customer who lost the receipt has no sale to point at, and that is exactly
+the case the decision sends to store credit. Until this cycle there was nowhere to put that credit.
+
+**Scope completed:** `customer_credit`, a note against a customer for an amount the pharmacist decides, with a required
+reason and the branch it was given at. `POST /customers/:id/credits` records one and answers with the new balance;
+`GET /customers/:id/credits` reads the notes and the balance. The balance is the sum of the notes, because a note is
+never edited. No stock moves, and the code says why: without the sale there is no way to know the box came off this
+shelf, and guessing would put a stranger's medicine into the pharmacy's stock. The table carries the same money rules as
+the rest: tenant row-level security, a positive-amount check, and no update or delete for the application role.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `CustomerCredit` model and its relations on `Customer` and `Branch`.
+- `prisma/migrations/20261230021500_customer_credit/migration.sql`: the table, its index, foreign keys, positive-amount
+  check, tenant policy and the grant that withholds update and delete.
+- `src/customers/customer-credits.dto.ts`: the credit body, validated.
+- `src/customers/customers.service.ts`: `addCredit`, `credits` and the shared reading of a balance.
+- `src/customers/customers.controller.ts`: the two routes, ahead of the single-customer route.
+- `test/unit/customer-credits.dto.spec.ts`: four cases for the body.
+- `test/integration/customer-credits-module.spec.ts`: six cases over the API.
+- `DECISIONS.md`, `docs/data-model.md`, `docs/api-routes.md`: what was built and where it lives.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                         | Result                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------- |
+| A credit is recorded and the balance reported | `201`, `balance: 25.00`, note with branch, amount and reason              |
+| Notes add up, newest first                    | A second note of `15.00` gives `balance: 40.00`, newest first             |
+| The notes can be read on their own            | `GET` returns the balance and both notes                                  |
+| A credit of nothing is refused                | `400`, `amount must be a positive amount with at most two decimal places` |
+| A credit with no reason is refused            | `400`, `reason is required and must be at least 3 characters`             |
+| A branch of another pharmacy is refused       | `404`, `Branch not found`                                                 |
+| Another pharmacy's customer is out of reach   | `404` on both the write and the read                                      |
+| Checks green                                  | See below                                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 37 suites, 402 tests passed |
+| `npm run test:integration` | 42 suites, 374 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two new source files and two changed, two new test files, three
+documents and this entry. Two new routes on the customers controller; nothing existing changes shape.
+
+**Blockers / risks:**
+
+1. **A credit cannot be spent.** There is no ledger entry that draws a credit down against a sale, so the balance only
+   grows. Spending it is the next piece of this idea, and it needs a rule about which branch's sale may spend it.
+2. **The amount is the pharmacist's judgement.** That is right for a receipt-less return, but nothing caps it, so a
+   wrong number is recorded rather than questioned. A cap would be a policy decision for the owner.
+3. **A credit cannot be reversed.** Same rule as every other money record here: another record corrects it.
+
+**Next task:** the day close reconciling cash against the tenders and refunds that now exist, which is the reading the
+day close has been saying in its own response that it cannot do.

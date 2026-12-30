@@ -3,7 +3,23 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantContext } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseCreateCredit } from './customer-credits.dto';
 import { parseCreateCustomer, parseUpdateCustomer } from './customers.dto';
+
+export interface CreditNoteView {
+  id: string;
+  branchId: string;
+  amount: string;
+  reason: string;
+  createdAt: Date;
+}
+
+export interface CustomerCreditsView {
+  customerId: string;
+  /** What the customer holds: the sum of their notes, because a note is never edited. */
+  balance: string;
+  notes: CreditNoteView[];
+}
 
 export interface CustomerView {
   id: string;
@@ -148,6 +164,105 @@ export class CustomersService {
 
       return row;
     });
+  }
+
+  /**
+   * Gives a customer store credit, which is what a return becomes when its sale cannot be found.
+   *
+   * No stock moves: without the sale there is no way to know the box came off this shelf, and guessing would put a
+   * stranger's medicine into the pharmacy's stock. The note records the branch, the amount, the reason and who gave it.
+   */
+  async addCredit(
+    tenantId: string,
+    actorUserId: string,
+    customerId: string,
+    body: unknown,
+  ): Promise<CustomerCreditsView> {
+    const input = parseCreateCredit(body);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, tenantId },
+        select: { id: true, name: true },
+      });
+      if (!customer) {
+        throw new NotFoundException('Customer not found');
+      }
+
+      const branch = await tx.branch.findFirst({
+        where: { id: input.branchId, tenantId },
+        select: { id: true },
+      });
+      if (!branch) {
+        throw new NotFoundException('Branch not found');
+      }
+
+      await tx.customerCredit.create({
+        data: {
+          tenantId,
+          branchId: branch.id,
+          customerId: customer.id,
+          amount: new Prisma.Decimal(input.amount),
+          reason: input.reason,
+          createdBy: actorUserId,
+        },
+      });
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId: branch.id,
+          action: 'customer.credited',
+          entityType: 'customer',
+          entityId: customer.id,
+          metadata: { amount: new Prisma.Decimal(input.amount).toFixed(2), reason: input.reason },
+        },
+        tx,
+      );
+
+      return this.readCredits(tx, tenantId, customer.id);
+    });
+  }
+
+  /** A customer's credit notes and what they add up to. */
+  async credits(tenantId: string, customerId: string): Promise<CustomerCreditsView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, tenantId },
+        select: { id: true },
+      });
+      if (!customer) {
+        throw new NotFoundException('Customer not found');
+      }
+      return this.readCredits(tx, tenantId, customer.id);
+    });
+  }
+
+  private async readCredits(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    customerId: string,
+  ): Promise<CustomerCreditsView> {
+    const rows = await tx.customerCredit.findMany({
+      where: { tenantId, customerId },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, branchId: true, amount: true, reason: true, createdAt: true },
+    });
+
+    const balance = rows.reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0));
+
+    return {
+      customerId,
+      balance: balance.toFixed(2),
+      notes: rows.map((row) => ({
+        id: row.id,
+        branchId: row.branchId,
+        amount: row.amount.toFixed(2),
+        reason: row.reason,
+        createdAt: row.createdAt,
+      })),
+    };
   }
 
   private translateConflict(error: unknown, phone: string): unknown {

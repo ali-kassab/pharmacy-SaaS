@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { CustomerView, CustomersService } from './customers.service';
+import { CustomerCreditsView, CustomerView, CustomersService } from './customers.service';
 
 /** Customers of the pharmacy the request is scoped to. */
 @Controller('customers')
@@ -37,6 +37,26 @@ export class CustomersController {
   @Get()
   async list(@Req() request: RequestWithTenantContext): Promise<{ data: CustomerView[] }> {
     return { data: await this.customers.list(this.context(request).tenantId) };
+  }
+
+  @Get(':id/credits')
+  async credits(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+  ): Promise<{ data: CustomerCreditsView }> {
+    this.assertId(id);
+    return { data: await this.customers.credits(this.context(request).tenantId, id) };
+  }
+
+  @Post(':id/credits')
+  async addCredit(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ data: CustomerCreditsView }> {
+    this.assertId(id);
+    const context = this.context(request);
+    return { data: await this.customers.addCredit(context.tenantId, context.userId, id, body) };
   }
 
   @Get(':id')

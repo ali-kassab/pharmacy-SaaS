@@ -44,6 +44,8 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 | GET    | `/customers/:id`               | UUID                       | One customer                                                 |
 | POST   | `/customers`                   | name, phone, optional note | The customer, `201`                                          |
 | PATCH  | `/customers/:id`               | any of the customer fields | The customer                                                 |
+| GET    | `/customers/:id/credits`       | none                       | Their store credit: the balance and every note               |
+| POST   | `/customers/:id/credits`       | branch, amount, reason     | The credit and the new balance, `201`                        |
 | GET    | `/customers/:id/sales`         | window, limit              | Their sales, newest first                                    |
 | GET    | `/customers/:id/sales/history` | window                     | Their purchases added up: count, total, last visit, products |
 

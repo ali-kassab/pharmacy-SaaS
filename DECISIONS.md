@@ -48,7 +48,10 @@ method, the amount, the reason and who took it back. The method is the sale's ow
 tender paid for the box that came back; the operator may name the method instead. The refund is the sale line's own
 price and its own discount, prorated over the returned quantity, so a return can never give back more than was paid. A
 product can be returned only up to what the sale still has unreturned, and the stock goes back to the batches it left,
-read from the sale's own movements.
+read from the sale's own movements. The other half of the decision, a customer whose sale cannot be found, is
+`customer_credit`: a note against the customer for the amount the pharmacist decides, with a required reason and the
+branch it was given at, and no stock movement, because without the sale there is no way to know the box came off this
+shelf. The customer's credit is the sum of their notes.
 
 ## 3. Which payment methods the counter accepts
 

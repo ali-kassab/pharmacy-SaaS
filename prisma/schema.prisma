@@ -176,8 +176,9 @@ model Customer {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant BusinessTenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  sales  Sale[]
+  tenant  BusinessTenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  sales   Sale[]
+  credits CustomerCredit[]
 
   @@unique([tenantId, phone])
   // Composite key target, so a child row can reference a customer together with its tenant.
@@ -203,6 +204,7 @@ model Branch {
   stockBatches       StockBatch[]
   stockMovements     StockMovement[]
   sales              Sale[]
+  customerCredits    CustomerCredit[]
   purchaseOrders     PurchaseOrder[]
   purchaseInvoices   PurchaseInvoice[]
 
@@ -550,6 +552,29 @@ model SaleReturnLine {
 
   @@index([tenantId, returnId])
   @@map("sale_return_line")
+}
+
+/**
+ * Store credit owed to a customer, usually from a return whose sale could not be found.
+ *
+ * It is a note rather than a balance: the credit a customer holds is the sum of their notes, so a note is never edited
+ * and the arithmetic is visible. Spending one is not built yet.
+ */
+model CustomerCredit {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  branchId   String   @map("branch_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  amount     Decimal  @db.Decimal(14, 2)
+  reason     String   @db.VarChar(200)
+  createdBy  String?  @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  branch   Branch   @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, customerId])
+  @@map("customer_credit")
 }
 
 model SalePayment {
