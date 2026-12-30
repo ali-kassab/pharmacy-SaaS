@@ -1,0 +1,213 @@
+import { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { AppModule } from '../../src/app.module';
+import { requireDatabaseUrl } from './support/app-role';
+
+/**
+ * Counting the shelf. The count records what the books said, what a person counted and the difference, and the
+ * difference is applied with a movement so the books are corrected by a record rather than by an edit.
+ */
+describe('stock takes module (integration)', () => {
+  let app: INestApplication;
+  let owner: PrismaClient;
+
+  const suffix = randomUUID().slice(0, 8);
+  let tenantA: string;
+  let tenantB: string;
+  let branchA: string;
+  let memberOfA: string;
+  let memberOfB: string;
+  let panadol: string;
+  let brufen: string;
+
+  beforeAll(async () => {
+    owner = new PrismaClient({ datasourceUrl: requireDatabaseUrl() });
+
+    tenantA = (
+      await owner.businessTenant.create({
+        data: { name: `Take A ${suffix}`, slug: `take-a-${suffix}` },
+      })
+    ).id;
+    tenantB = (
+      await owner.businessTenant.create({
+        data: { name: `Take B ${suffix}`, slug: `take-b-${suffix}` },
+      })
+    ).id;
+    branchA = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Main', code: 'MAIN' } })
+    ).id;
+    await owner.branch.create({ data: { tenantId: tenantB, name: 'Main', code: 'MAIN' } });
+    memberOfA = (
+      await owner.user.create({ data: { email: `take-a-${suffix}@example.test`, fullName: 'A' } })
+    ).id;
+    memberOfB = (
+      await owner.user.create({ data: { email: `take-b-${suffix}@example.test`, fullName: 'B' } })
+    ).id;
+    panadol = (
+      await owner.product.create({
+        data: { tenantId: tenantA, name: `Panadol ${suffix}`, unit: 'box', sellPrice: '10.0000' },
+      })
+    ).id;
+    brufen = (
+      await owner.product.create({
+        data: { tenantId: tenantA, name: `Brufen ${suffix}`, unit: 'box', sellPrice: '12.0000' },
+      })
+    ).id;
+
+    await owner.membership.create({
+      data: { tenantId: tenantA, userId: memberOfA, status: 'ACTIVE' },
+    });
+    await owner.membership.create({
+      data: { tenantId: tenantB, userId: memberOfB, status: 'ACTIVE' },
+    });
+
+    app = await NestFactory.create(AppModule, { logger: false });
+    await app.init();
+  });
+
+  afterAll(async () => {
+    const tenants = { in: [tenantA, tenantB] };
+    await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockTakeLine.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockTake.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockMovement.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockBatch.deleteMany({ where: { tenantId: tenants } });
+    await owner.stockItem.deleteMany({ where: { tenantId: tenants } });
+    await owner.product.deleteMany({ where: { tenantId: tenants } });
+    await owner.membership.deleteMany({ where: { tenantId: tenants } });
+    await owner.branch.deleteMany({ where: { tenantId: tenants } });
+    await owner.businessTenant.deleteMany({ where: { id: tenants } });
+    await owner.user.deleteMany({ where: { id: { in: [memberOfA, memberOfB] } } });
+    await app.close();
+    await owner.$disconnect();
+  });
+
+  function post(path: string, tenantId = tenantA, userId = memberOfA) {
+    return request(app.getHttpServer())
+      .post(path)
+      .set('x-dev-user-id', userId)
+      .set('x-tenant-id', tenantId);
+  }
+
+  function read(path: string, tenantId = tenantA, userId = memberOfA) {
+    return request(app.getHttpServer())
+      .get(path)
+      .set('x-dev-user-id', userId)
+      .set('x-tenant-id', tenantId);
+  }
+
+  async function shelf(productId: string): Promise<string> {
+    const row = await owner.stockItem.findUnique({
+      where: { branchId_productId: { branchId: branchA, productId } },
+    });
+    return row ? row.quantity.toFixed(3) : '0.000';
+  }
+
+  it('counts the shelf, records the difference and corrects the books', async () => {
+    const received = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: panadol,
+      quantity: '10.000',
+    });
+    expect(received.status).toBe(201);
+
+    const take = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [
+        { productId: panadol, countedQuantity: '8.000' },
+        { productId: brufen, countedQuantity: '3.000' },
+      ],
+      note: 'monthly count',
+    });
+
+    expect(take.status).toBe(201);
+    expect(take.body.data).toMatchObject({
+      lineCount: 2,
+      differenceCount: 2,
+      // eight counted against ten is two missing, three found against nothing is three found
+      netDifference: '1.000',
+      note: 'monthly count',
+    });
+    expect(take.body.data.lines[0]).toMatchObject({
+      productId: panadol,
+      systemQuantity: '10.000',
+      countedQuantity: '8.000',
+      difference: '-2.000',
+    });
+    expect(take.body.data.lines[1]).toMatchObject({
+      productId: brufen,
+      systemQuantity: '0.000',
+      countedQuantity: '3.000',
+      difference: '3.000',
+    });
+
+    expect(await shelf(panadol)).toBe('8.000');
+    expect(await shelf(brufen)).toBe('3.000');
+
+    const movements = await owner.stockMovement.findMany({
+      where: { tenantId: tenantA, branchId: branchA, referenceType: 'stock_take' },
+      orderBy: { createdAt: 'asc' },
+      select: { productId: true, quantityDelta: true, reason: true },
+    });
+    expect(
+      movements.map((row) => [row.productId, row.quantityDelta.toFixed(3), row.reason]),
+    ).toEqual([
+      [panadol, '-2.000', 'ADJUSTMENT'],
+      [brufen, '3.000', 'ADJUSTMENT'],
+    ]);
+  });
+
+  it('reads the count back', async () => {
+    const list = await read(
+      `/branches/${branchA}/stock/takes/${'00000000-0000-7000-8000-000000000000'}`,
+    );
+    expect(list.status).toBe(404);
+
+    const created = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: panadol, countedQuantity: '8.000' }],
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.differenceCount).toBe(0);
+
+    const one = await read(`/branches/${branchA}/stock/takes/${created.body.data.id}`);
+    expect(one.status).toBe(200);
+    expect(one.body.data.lines[0]).toMatchObject({ difference: '0.000' });
+  });
+
+  it('writes no movement when the count matches the books', async () => {
+    const before = await owner.stockMovement.count({
+      where: { tenantId: tenantA, referenceType: 'stock_take' },
+    });
+
+    const take = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: panadol, countedQuantity: '8.000' }],
+    });
+    expect(take.status).toBe(201);
+
+    const after = await owner.stockMovement.count({
+      where: { tenantId: tenantA, referenceType: 'stock_take' },
+    });
+    expect(after).toBe(before);
+  });
+
+  it('refuses a product from another pharmacy and a malformed count', async () => {
+    const foreign = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: randomUUID(), countedQuantity: '1' }],
+    });
+    expect(foreign.status).toBe(404);
+
+    const bad = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: panadol, countedQuantity: 'eight' }],
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toContain(
+      'lines[0].countedQuantity must be a quantity with at most three decimal places',
+    );
+
+    const otherTenant = await post(`/branches/${branchA}/stock/takes`, tenantB, memberOfB).send({
+      lines: [{ productId: panadol, countedQuantity: '1' }],
+    });
+    expect(otherTenant.status).toBe(404);
+  });
+});

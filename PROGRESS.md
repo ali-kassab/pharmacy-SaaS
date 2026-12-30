@@ -5980,3 +5980,72 @@ route change.
 
 **Next task:** the next module of the specification. Prescriptions and orders are both unbuilt and both need owner input
 on the professional and delivery rules, so the lane will read section 8 for the one that does not.
+
+## Cycle 79: 30 December 2026, 23:15-23:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-078, counting the shelf, and correcting the books with a record
+
+**Why this task.** Section 8 lists stocktaking under Inventory and the pharmacy could not do it: stock could be received,
+sold, transferred and adjusted one product at a time, but there was no way to count a shelf and record what was found.
+Prescriptions and orders both need rules the owner has not set, so the next module that needed nothing from him was the
+rest of Inventory.
+
+**Scope completed:** `POST /branches/:branchId/stock/takes` counts the shelf: each line names a product and the quantity a
+person counted, and the response reports what the books said, what was counted and the difference, plus the number of
+lines that changed and the net difference. The difference is applied to the shelf with a movement of reason `ADJUSTMENT`
+naming the count, so the books are corrected by a record rather than by an edit; a line where the count matches writes no
+movement at all. `GET /branches/:branchId/stock/takes/:id` reads a count back. The table checks that the difference
+equals counted less system and that a counted quantity is not negative, and the application role may insert and read only.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `StockTake` and `StockTakeLine` models and their relations.
+- `prisma/migrations/20261230231500_stock_take/migration.sql`: both tables, their keys and indexes, the two checks, the
+  tenant policies and the grant that withholds update and delete.
+- `src/stock/stock-takes.dto.ts`: the count body, validated.
+- `src/stock/stock-takes.service.ts`: the count, the difference applied and the read back.
+- `src/stock/stock.controller.ts`, `stock.module.ts`: the two routes and the provider.
+- `test/unit/stock-takes.dto.spec.ts`: four cases for the body.
+- `test/integration/stock-takes-module.spec.ts`: four cases over the API.
+- `docs/data-model.md`, `docs/api-routes.md`: the tables and the routes.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                                   | Result                                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| A count records the books, the count and the difference | `10.000` system, `8.000` counted, `-2.000` difference                                  |
+| A product the books did not know is found               | `0.000` system, `3.000` counted, `3.000` difference                                    |
+| The difference is applied to the shelf                  | The shelf reads `8.000` and `3.000` afterwards                                         |
+| The correction is a movement, not an edit               | Two movements, reason `ADJUSTMENT`, naming the count                                   |
+| A count that matches writes no movement                 | Movement count unchanged                                                               |
+| A product from another pharmacy is refused              | `404`                                                                                  |
+| A quantity that is not one is refused                   | `400`, `lines[0].countedQuantity must be a quantity with at most three decimal places` |
+| Checks green                                            | See below                                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 40 suites, 431 tests passed |
+| `npm run test:integration` | 45 suites, 397 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two new source files and two changed, two new test files, two
+documents and this entry. Two new routes.
+
+**Blockers / risks:**
+
+1. **A count is all or nothing.** Every line is applied in one transaction, so a count of the whole shop either lands or
+   does not. That is right for a count, but a pharmacy that counts aisle by aisle will want a count that can be added to.
+2. **Batches are not counted.** The shelf total is corrected and the batch rows are not, so a count that finds fewer
+   boxes leaves the batch quantities higher than the shelf. That is the next thing this feature needs.
+3. **Nothing compares a count to the last one.** A product that keeps going missing is the interesting number and the
+   report does not show it yet.
+
+**Next task:** batches in the stocktake, so a count corrects the batch rows as well as the shelf total.

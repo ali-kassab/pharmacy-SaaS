@@ -206,6 +206,7 @@ model Branch {
   sales              Sale[]
   customerCredits    CustomerCredit[]
   cashCounts         CashCount[]
+  stockTakes         StockTake[]
   expenses           Expense[]
   purchaseOrders     PurchaseOrder[]
   purchaseInvoices   PurchaseInvoice[]
@@ -387,6 +388,7 @@ model Product {
   stockMovements       StockMovement[]
   saleLines            SaleLine[]
   saleReturnLines      SaleReturnLine[]
+  stockTakeLines       StockTakeLine[]
   purchaseOrderLines   PurchaseOrderLine[]
   supplierPriceQuotes  SupplierPriceQuote[]
   purchaseInvoiceLines PurchaseInvoiceLine[]
@@ -588,6 +590,46 @@ model CashCount {
 
   @@index([tenantId, branchId, day])
   @@map("cash_count")
+}
+
+/**
+ * A count of the shelf: what the system said each product held, what a person counted, and the difference.
+ *
+ * The difference is applied to the shelf with a movement for each product, so a stocktake corrects the books by
+ * recording what was found rather than by editing a quantity.
+ */
+model StockTake {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  day       DateTime @db.Date
+  note      String?  @db.VarChar(200)
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  lines  StockTakeLine[]
+
+  @@unique([id, tenantId])
+  @@index([tenantId, branchId, day])
+  @@map("stock_take")
+}
+
+model StockTakeLine {
+  id              String  @id @default(uuid(7)) @db.Uuid
+  tenantId        String  @map("tenant_id") @db.Uuid
+  stockTakeId     String  @map("stock_take_id") @db.Uuid
+  productId       String  @map("product_id") @db.Uuid
+  systemQuantity  Decimal @map("system_quantity") @db.Decimal(14, 3)
+  countedQuantity Decimal @map("counted_quantity") @db.Decimal(14, 3)
+  /** Counted less system: negative is stock the books had and the shelf did not. */
+  difference      Decimal @db.Decimal(14, 3)
+
+  take    StockTake @relation(fields: [stockTakeId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product   @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, stockTakeId])
+  @@map("stock_take_line")
 }
 
 /**

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -9,7 +10,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { TenantContext } from '../tenant/tenant-context';
+import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
   BatchView,
@@ -19,12 +20,16 @@ import {
   StockService,
   StockView,
 } from './stock.service';
+import { StockTakeView, StockTakesService } from './stock-takes.service';
 
 /** Stock at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/stock')
 @UseGuards(TenantContextGuard)
 export class StockController {
-  constructor(private readonly stock: StockService) {}
+  constructor(
+    private readonly stock: StockService,
+    private readonly stockTakes: StockTakesService,
+  ) {}
 
   private context(request: RequestWithTenantContext): TenantContext {
     const context = request.tenantContext;
@@ -109,5 +114,31 @@ export class StockController {
     @Body() body: unknown,
   ): Promise<{ data: StockView }> {
     return { data: await this.stock.adjust(this.context(request).tenantId, branchId, body) };
+  }
+
+  /** Counts the shelf: what a person counted against what the books say, and the difference applied. */
+  @Post('takes')
+  async createTake(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Body() body: unknown,
+  ): Promise<{ data: StockTakeView }> {
+    if (!isUuid(branchId)) {
+      throw new BadRequestException(['branchId must be a UUID']);
+    }
+    const context = this.context(request);
+    return { data: await this.stockTakes.create(context.tenantId, context.userId, branchId, body) };
+  }
+
+  @Get('takes/:id')
+  async getTake(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('id') id: string,
+  ): Promise<{ data: StockTakeView }> {
+    if (!isUuid(branchId) || !isUuid(id)) {
+      throw new BadRequestException(['branchId and id must be UUIDs']);
+    }
+    return { data: await this.stockTakes.get(this.context(request).tenantId, branchId, id) };
   }
 }
