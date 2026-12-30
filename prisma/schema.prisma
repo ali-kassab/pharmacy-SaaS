@@ -205,6 +205,7 @@ model Branch {
   stockMovements     StockMovement[]
   sales              Sale[]
   customerCredits    CustomerCredit[]
+  cashCounts         CashCount[]
   purchaseOrders     PurchaseOrder[]
   purchaseInvoices   PurchaseInvoice[]
 
@@ -560,6 +561,31 @@ model SaleReturnLine {
  * It is a note rather than a balance: the credit a customer holds is the sum of their notes, so a note is never edited
  * and the arithmetic is visible. Spending one is not built yet.
  */
+/**
+ * What was actually counted in the drawer at the end of a day, against what the day said should be there.
+ *
+ * The expected figure is copied onto the count rather than read again later, so a count keeps saying what it was
+ * checked against even after later corrections. A second count of the same day is allowed: a drawer counted twice is
+ * a day with two counts, and the newest is the one the close reports.
+ */
+model CashCount {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  day            DateTime @db.Date
+  countedAmount  Decimal  @map("counted_amount") @db.Decimal(14, 2)
+  expectedAmount Decimal  @map("expected_amount") @db.Decimal(14, 2)
+  difference     Decimal  @db.Decimal(14, 2)
+  note           String?  @db.VarChar(200)
+  countedBy      String?  @map("counted_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, branchId, day])
+  @@map("cash_count")
+}
+
 model CustomerCredit {
   id         String   @id @default(uuid(7)) @db.Uuid
   tenantId   String   @map("tenant_id") @db.Uuid

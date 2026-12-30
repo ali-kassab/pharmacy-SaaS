@@ -4,6 +4,7 @@ import { DISPLAY_TIME_ZONE, parseDateWindow } from '../common/date-window';
 import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
 import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
+import { parseCashCount } from './cash-count.dto';
 
 export interface DailyReportView {
   day: string;
@@ -11,6 +12,18 @@ export interface DailyReportView {
   gross: string;
   discounts: string;
   net: string;
+}
+
+export interface CashCountView {
+  id: string;
+  day: string;
+  countedAmount: string;
+  expectedAmount: string;
+  /** Counted less expected: negative is short, positive is over. */
+  difference: string;
+  note: string | null;
+  countedBy: string | null;
+  createdAt: Date;
 }
 
 export interface DayCloseView {
@@ -41,6 +54,8 @@ export interface DayCloseView {
   untendered: string;
   /** True now that the tenders and the returns exist: the drawer can be checked against `cashExpected`. */
   cashReconciled: boolean;
+  /** The latest count of that day's drawer, if anyone counted it. */
+  cashCount: CashCountView | null;
   /** The same limit in words, so it travels with the response rather than with whoever read the code. */
   note: string;
 }
@@ -698,46 +713,24 @@ export class ReportsService {
         where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
       });
 
-      // The tenders on that day's completed sales. A voided sale keeps its rows, so the status filter is what keeps
-      // the money it took out of the drawer's expectation.
-      const tenders = await tx.salePayment.findMany({
-        where: {
-          tenantId,
-          sale: { branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
-        },
-        select: { method: true, amount: true },
-      });
-      // Returns count on the day they were given, not the day of the sale they came from, for the same reason voids
-      // do: the drawer is counted at the end of a shift.
-      const refunds = await tx.saleReturn.findMany({
-        where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
-        select: { refundMethod: true, refundAmount: true },
-      });
-
+      const drawer = await this.drawerFigures(tx, tenantId, branchId, from, until);
       const zero = new Prisma.Decimal(0);
-      const sumOf = (
-        rows: {
-          method?: string;
-          refundMethod?: string;
-          amount?: Prisma.Decimal;
-          refundAmount?: Prisma.Decimal;
-        }[],
-        method: string,
-      ): Prisma.Decimal =>
-        rows
-          .filter((row) => (row.method ?? row.refundMethod) === method)
-          .reduce(
-            (running, row) => running.plus(row.amount ?? row.refundAmount ?? zero),
-            new Prisma.Decimal(0),
-          );
-
-      const cashTaken = sumOf(tenders, 'CASH');
-      const cardTaken = sumOf(tenders, 'CARD');
-      const takenTotal = cashTaken.plus(cardTaken);
-      const cashRefunded = sumOf(refunds, 'CASH');
-      const cardRefunded = sumOf(refunds, 'CARD');
-      const creditRefunded = sumOf(refunds, 'STORE_CREDIT');
       const net = sales._sum.total ?? zero;
+
+      const counted = await tx.cashCount.findFirst({
+        where: { tenantId, branchId, day: new Date(`${day}T00:00:00.000Z`) },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          day: true,
+          countedAmount: true,
+          expectedAmount: true,
+          difference: true,
+          note: true,
+          countedBy: true,
+          createdAt: true,
+        },
+      });
 
       return {
         branchId: branch.id,
@@ -753,21 +746,166 @@ export class ReportsService {
         voidValue: voidValue.toFixed(2),
         stockMovementCount: movements,
         taken: {
-          cash: cashTaken.toFixed(2),
-          card: cardTaken.toFixed(2),
-          total: takenTotal.toFixed(2),
+          cash: drawer.cashTaken.toFixed(2),
+          card: drawer.cardTaken.toFixed(2),
+          total: drawer.takenTotal.toFixed(2),
         },
         refunded: {
-          cash: cashRefunded.toFixed(2),
-          card: cardRefunded.toFixed(2),
-          storeCredit: creditRefunded.toFixed(2),
-          total: cashRefunded.plus(cardRefunded).plus(creditRefunded).toFixed(2),
+          cash: drawer.cashRefunded.toFixed(2),
+          card: drawer.cardRefunded.toFixed(2),
+          storeCredit: drawer.creditRefunded.toFixed(2),
+          total: drawer.cashRefunded
+            .plus(drawer.cardRefunded)
+            .plus(drawer.creditRefunded)
+            .toFixed(2),
         },
-        cashExpected: cashTaken.minus(cashRefunded).toFixed(2),
-        untendered: Prisma.Decimal.max(net.minus(takenTotal), new Prisma.Decimal(0)).toFixed(2),
+        cashExpected: drawer.cashExpected.toFixed(2),
+        untendered: Prisma.Decimal.max(net.minus(drawer.takenTotal), new Prisma.Decimal(0)).toFixed(
+          2,
+        ),
         cashReconciled: true,
+        cashCount: counted === null ? null : this.toCashCountView(counted),
         note: 'Cash expected is cash taken less cash refunded. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
       };
     });
+  }
+
+  /**
+   * Records what was counted in the drawer, against what the day says should be there.
+   *
+   * The expected figure is computed here rather than accepted from the counter, and copied onto the row, so a count
+   * keeps saying what it was checked against even after later corrections to the day.
+   */
+  async recordCashCount(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    body: unknown,
+  ): Promise<CashCountView> {
+    const input = parseCashCount(body);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const day = input.date ?? today;
+    const from = startOfDay(day, DISPLAY_TIME_ZONE);
+    const until = startOfNextDay(day, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId },
+        select: { id: true },
+      });
+      if (!branch) {
+        throw new NotFoundException('Branch not found');
+      }
+
+      const drawer = await this.drawerFigures(tx, tenantId, branchId, from, until);
+      const counted = new Prisma.Decimal(input.countedAmount);
+
+      const created = await tx.cashCount.create({
+        data: {
+          tenantId,
+          branchId,
+          day: new Date(`${day}T00:00:00.000Z`),
+          countedAmount: counted,
+          expectedAmount: drawer.cashExpected,
+          difference: counted.minus(drawer.cashExpected),
+          note: input.note ?? null,
+          countedBy: actorUserId,
+        },
+        select: {
+          id: true,
+          day: true,
+          countedAmount: true,
+          expectedAmount: true,
+          difference: true,
+          note: true,
+          countedBy: true,
+          createdAt: true,
+        },
+      });
+
+      return this.toCashCountView(created);
+    });
+  }
+
+  /**
+   * What the drawer should hold for a window, from the tenders and the refunds.
+   *
+   * The tenders are those of the window's completed sales: a voided sale keeps its rows, so the status filter is what
+   * keeps the money it took out of the expectation. Returns count on the day they were given, not the day of the sale
+   * they came from, for the same reason voids do: a drawer is counted at the end of a shift.
+   */
+  private async drawerFigures(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    branchId: string,
+    from: Date,
+    until: Date,
+  ): Promise<{
+    cashTaken: Prisma.Decimal;
+    cardTaken: Prisma.Decimal;
+    takenTotal: Prisma.Decimal;
+    cashRefunded: Prisma.Decimal;
+    cardRefunded: Prisma.Decimal;
+    creditRefunded: Prisma.Decimal;
+    cashExpected: Prisma.Decimal;
+  }> {
+    const tenders = await tx.salePayment.findMany({
+      where: {
+        tenantId,
+        sale: { branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
+      },
+      select: { method: true, amount: true },
+    });
+    const refunds = await tx.saleReturn.findMany({
+      where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
+      select: { refundMethod: true, refundAmount: true },
+    });
+
+    const sum = (amounts: Prisma.Decimal[]): Prisma.Decimal =>
+      amounts.reduce((running, amount) => running.plus(amount), new Prisma.Decimal(0));
+
+    const cashTaken = sum(tenders.filter((row) => row.method === 'CASH').map((row) => row.amount));
+    const cardTaken = sum(tenders.filter((row) => row.method === 'CARD').map((row) => row.amount));
+    const cashRefunded = sum(
+      refunds.filter((row) => row.refundMethod === 'CASH').map((row) => row.refundAmount),
+    );
+    const cardRefunded = sum(
+      refunds.filter((row) => row.refundMethod === 'CARD').map((row) => row.refundAmount),
+    );
+    const creditRefunded = sum(
+      refunds.filter((row) => row.refundMethod === 'STORE_CREDIT').map((row) => row.refundAmount),
+    );
+
+    return {
+      cashTaken,
+      cardTaken,
+      takenTotal: cashTaken.plus(cardTaken),
+      cashRefunded,
+      cardRefunded,
+      creditRefunded,
+      cashExpected: cashTaken.minus(cashRefunded),
+    };
+  }
+
+  private toCashCountView(row: {
+    id: string;
+    day: Date;
+    countedAmount: Prisma.Decimal;
+    expectedAmount: Prisma.Decimal;
+    difference: Prisma.Decimal;
+    note: string | null;
+    countedBy: string | null;
+    createdAt: Date;
+  }): CashCountView {
+    return {
+      id: row.id,
+      day: row.day.toISOString().slice(0, 10),
+      countedAmount: row.countedAmount.toFixed(2),
+      expectedAmount: row.expectedAmount.toFixed(2),
+      difference: row.difference.toFixed(2),
+      note: row.note,
+      countedBy: row.countedBy,
+      createdAt: row.createdAt,
+    };
   }
 }

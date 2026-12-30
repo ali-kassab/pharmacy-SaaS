@@ -1,8 +1,19 @@
-import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
 import {
   BranchPerformanceView,
+  CashCountView,
   CashierPerformanceView,
   DailyReportView,
   DayCloseView,
@@ -91,6 +102,22 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: CashierPerformanceView[] }> {
     return { data: await this.reports.cashiers(this.context(request).tenantId, query) };
+  }
+
+  /** Records what the person closing the till counted, against what the day says should be there. */
+  @Post('branches/:id/cash-counts')
+  async recordCashCount(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<{ data: CashCountView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    const context = this.context(request);
+    return {
+      data: await this.reports.recordCashCount(context.tenantId, context.userId, id, body),
+    };
   }
 
   /** One branch's day, gathered for the moment the till is counted. */

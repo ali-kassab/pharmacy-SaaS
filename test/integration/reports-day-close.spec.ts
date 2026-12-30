@@ -66,6 +66,7 @@ describe('branch day close (integration)', () => {
   afterAll(async () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
+    await owner.cashCount.deleteMany({ where: { tenantId: tenants } });
     await owner.saleReturnLine.deleteMany({ where: { tenantId: tenants } });
     await owner.saleReturn.deleteMany({ where: { tenantId: tenants } });
     await owner.salePayment.deleteMany({ where: { tenantId: tenants } });
@@ -184,6 +185,51 @@ describe('branch day close (integration)', () => {
     expect(close.cashExpected).toBe('40.00');
     expect(close.untendered).toBe('54.70');
     expect(close.cashReconciled).toBe(true);
+  });
+
+  it('records what was counted against what the day expected, and reports it with the close', async () => {
+    const counted = await request(app.getHttpServer())
+      .post(`/reports/branches/${branchA}/cash-counts`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ countedAmount: '35.00', note: 'five short at the end of the shift' });
+
+    expect(counted.status).toBe(201);
+    expect(counted.body.data).toMatchObject({
+      countedAmount: '35.00',
+      expectedAmount: '40.00',
+      difference: '-5.00',
+      note: 'five short at the end of the shift',
+    });
+
+    const close = await call(`/reports/branches/${branchA}/day-close`);
+    expect(close.status).toBe(200);
+    expect(close.body.data.cashCount).toMatchObject({
+      countedAmount: '35.00',
+      expectedAmount: '40.00',
+      difference: '-5.00',
+    });
+  });
+
+  it('refuses a count that is not an amount, and a branch that is not there', async () => {
+    const malformed = await request(app.getHttpServer())
+      .post(`/reports/branches/${branchA}/cash-counts`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ countedAmount: 'about forty' });
+
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.message).toContain(
+      'countedAmount must be an amount with at most two decimal places',
+    );
+
+    const missing = await request(app.getHttpServer())
+      .post(`/reports/branches/${randomUUID()}/cash-counts`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ countedAmount: '10.00' });
+
+    expect(missing.status).toBe(404);
   });
 
   it('reads the day it is asked for, and an empty day reads as zero', async () => {

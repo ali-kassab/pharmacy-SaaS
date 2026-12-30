@@ -5439,3 +5439,78 @@ no route change; the day close response gains five fields and stops saying it ca
 
 **Next task:** the cash count, so the drawer's expectation can be checked against what was counted and the difference
 recorded, or the sale list behind `untendered`.
+
+## Cycle 71: 30 December 2026, 08:14-08:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-070, the drawer is counted and the difference recorded
+
+**Why this task.** The day close now says what the drawer should hold, but nothing recorded what a person actually
+counted, so the difference was worked out on paper and thrown away. A count is the one number in a pharmacy that a
+person is accountable for, and it deserves a row: what was counted, what the day expected, and the difference, with a
+note for the shift where the two disagree.
+
+**Scope completed:** `cash_count`, and `POST /reports/branches/:id/cash-counts` records a count against the Cairo day,
+defaulting to today. The expected figure is computed from the tenders and refunds rather than accepted from the counter,
+and copied onto the row, so a count keeps saying what it was checked against even after the day is corrected later. The
+difference is stored with a database check that it equals counted less expected, and the counted amount is checked not
+to be negative. The day close now carries the latest count for that day, or null when nobody counted it. A day may be
+counted twice: the newest is what the close reports, because a second count is how a mistake is corrected when a count
+cannot be edited.
+
+The drawer arithmetic moved into one private method, so the day close and the count cannot drift apart: both read the
+same tenders and refunds, with the same rule that a voided sale's tenders do not count and a refund counts on the day it
+was given.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `CashCount` model and its relation on `Branch`.
+- `prisma/migrations/20261230081500_cash_count/migration.sql`: the table, its index, foreign key, the two checks, tenant
+  policy and the grant that withholds update and delete.
+- `src/reports/cash-count.dto.ts`: the count body, validated.
+- `src/reports/reports.service.ts`: `recordCashCount`, `drawerFigures`, `toCashCountView`, and the day close's count.
+- `src/reports/reports.controller.ts`: the route.
+- `test/unit/cash-count.dto.spec.ts`: four cases for the body.
+- `test/unit/reports.service.spec.ts`: the count recorded against the day's expectation, and the close reporting it.
+- `test/integration/reports-day-close.spec.ts`: two cases over the API, and the cleanup for the new table.
+- `docs/data-model.md`, `docs/api-routes.md`: what was built and where it lives.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                             | Result                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------ |
+| A count is recorded against the day's expectation | `201`, `counted 35.00`, `expected 40.00`, `difference -5.00`             |
+| The close reports the latest count                | `cashCount` carries the same three figures                               |
+| A short shift can say why                         | The note comes back with the count                                       |
+| A count that is not an amount is refused          | `400`, `countedAmount must be an amount with at most two decimal places` |
+| A branch that is not there is refused             | `404`                                                                    |
+| The expected figure cannot be sent by the client  | It is not on the body at all, and the database checks the difference     |
+| Checks green                                      | See below                                                                |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 38 suites, 409 tests passed |
+| `npm run test:integration` | 42 suites, 377 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, one new source file and two changed, two new test files and one
+changed, two documents and this entry. One new route; the day close response gains one field.
+
+**Blockers / risks:**
+
+1. **A count is per day, not per shift.** A pharmacy open in two shifts counts twice but only the newest count is
+   reported, so an earlier shift's difference disappears from the close.
+2. **Nothing reconciles the difference.** It is recorded and explained in a note; whether a short drawer is charged to
+   the cashier is a policy the owner has not set.
+3. **The count reads the day as it stands now.** A sale entered after the count changes what the day expected, and the
+   stored expectation on the count is the honest record of what it was checked against, but the two then disagree.
+
+**Next task:** the sale list behind `untendered`, so a day with a gap can be worked through sale by sale, or a count per
+shift.

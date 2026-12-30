@@ -562,6 +562,21 @@ describe('ReportsService', () => {
             { refundMethod: 'STORE_CREDIT', refundAmount: new Prisma.Decimal('12.00') },
           ]),
         },
+        cashCount: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockImplementation(({ data }) =>
+            Promise.resolve({
+              id: 'count-1',
+              day: data.day,
+              countedAmount: data.countedAmount,
+              expectedAmount: data.expectedAmount,
+              difference: data.difference,
+              note: data.note,
+              countedBy: data.countedBy,
+              createdAt: new Date('2026-12-25T20:00:00Z'),
+            }),
+          ),
+        },
         ...overrides,
       });
     }
@@ -610,6 +625,52 @@ describe('ReportsService', () => {
       });
       expect(close.cashExpected).toBe('0.00');
       expect(close.untendered).toBe('290.00');
+    });
+
+    it('records a count against what the day says the drawer should hold', async () => {
+      const tx = closeTx();
+      const service = serviceWith(tx);
+
+      const count = await service.recordCashCount(TENANT, 'user-1', BRANCH, {
+        date: '2026-12-25',
+        countedAmount: '170.00',
+        note: 'ten short at the end of the shift',
+      });
+
+      expect(count).toMatchObject({
+        day: '2026-12-25',
+        countedAmount: '170.00',
+        expectedAmount: '180.00',
+        difference: '-10.00',
+        note: 'ten short at the end of the shift',
+      });
+    });
+
+    it('reports the latest count with the day', async () => {
+      const tx = closeTx({
+        cashCount: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 'count-1',
+            day: new Date('2026-12-25T00:00:00.000Z'),
+            countedAmount: new Prisma.Decimal('170.00'),
+            expectedAmount: new Prisma.Decimal('180.00'),
+            difference: new Prisma.Decimal('-10.00'),
+            note: null,
+            countedBy: 'user-1',
+            createdAt: new Date('2026-12-25T20:00:00Z'),
+          }),
+          create: jest.fn(),
+        },
+      });
+      const service = serviceWith(tx);
+
+      const close = await service.dayClose(TENANT, BRANCH, { date: '2026-12-25' });
+
+      expect(close.cashCount).toMatchObject({
+        countedAmount: '170.00',
+        expectedAmount: '180.00',
+        difference: '-10.00',
+      });
     });
 
     it('reads the day as a Cairo day, midnight to midnight', async () => {
