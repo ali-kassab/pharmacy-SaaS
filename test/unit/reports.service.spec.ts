@@ -571,6 +571,12 @@ describe('ReportsService', () => {
             { refundMethod: 'STORE_CREDIT', refundAmount: new Prisma.Decimal('12.00') },
           ]),
         },
+        expense: {
+          findMany: jest.fn().mockResolvedValue([
+            { method: 'CASH', amount: new Prisma.Decimal('30.00') },
+            { method: 'CARD', amount: new Prisma.Decimal('70.00') },
+          ]),
+        },
         cashCount: {
           findFirst: jest.fn().mockResolvedValue(null),
           findMany: jest.fn().mockResolvedValue([]),
@@ -611,7 +617,8 @@ describe('ReportsService', () => {
         stockMovementCount: 9,
         taken: { cash: '200.00', card: '90.00', total: '290.00' },
         refunded: { cash: '20.00', card: '0.00', storeCredit: '12.00', total: '32.00' },
-        cashExpected: '180.00',
+        expenses: { cash: '30.00', card: '70.00', total: '100.00' },
+        cashExpected: '150.00',
         untendered: '0.00',
         untenderedCount: 1,
         cashReconciled: true,
@@ -632,6 +639,7 @@ describe('ReportsService', () => {
         closeTx({
           salePayment: { findMany: jest.fn().mockResolvedValue([]) },
           saleReturn: { findMany: jest.fn().mockResolvedValue([]) },
+          expense: { findMany: jest.fn().mockResolvedValue([]) },
         }),
       );
 
@@ -649,7 +657,7 @@ describe('ReportsService', () => {
     });
 
     it('records a count against what the day says the drawer should hold', async () => {
-      const tx = closeTx();
+      const tx = closeTx({ expense: { findMany: jest.fn().mockResolvedValue([]) } });
       const service = serviceWith(tx);
 
       const count = await service.recordCashCount(TENANT, 'user-1', BRANCH, {
@@ -669,7 +677,7 @@ describe('ReportsService', () => {
     });
 
     it('counts a shift inside the day when a window is given', async () => {
-      const tx = closeTx();
+      const tx = closeTx({ expense: { findMany: jest.fn().mockResolvedValue([]) } });
       const service = serviceWith(tx);
 
       const count = await service.recordCashCount(TENANT, 'user-1', BRANCH, {

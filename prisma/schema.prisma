@@ -206,6 +206,7 @@ model Branch {
   sales              Sale[]
   customerCredits    CustomerCredit[]
   cashCounts         CashCount[]
+  expenses           Expense[]
   purchaseOrders     PurchaseOrder[]
   purchaseInvoices   PurchaseInvoice[]
 
@@ -587,6 +588,30 @@ model CashCount {
 
   @@index([tenantId, branchId, day])
   @@map("cash_count")
+}
+
+/**
+ * Money the pharmacy paid out: rent, wages, electricity, the things a day's takings do not show.
+ *
+ * It is a branch record, because a drawer is counted at a branch, and it carries the method that paid, because cash out
+ * of the drawer changes what should be in it and a card payment does not.
+ */
+model Expense {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  tenantId  String        @map("tenant_id") @db.Uuid
+  branchId  String        @map("branch_id") @db.Uuid
+  category  String        @db.VarChar(40)
+  amount    Decimal       @db.Decimal(14, 2)
+  method    PaymentMethod
+  spentOn   DateTime      @map("spent_on") @db.Date
+  note      String?       @db.VarChar(200)
+  createdBy String?       @map("created_by") @db.Uuid
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  branch Branch @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+
+  @@index([tenantId, branchId, spentOn])
+  @@map("expense")
 }
 
 model CustomerCredit {

@@ -146,7 +146,9 @@ describe('branch day close (integration)', () => {
     expect(close.untenderedCount).toBe(1);
     expect(close.untenderedSales).toHaveLength(1);
     expect(close.untenderedSales[0]).toMatchObject({ total: '54.70' });
-    expect(close.note).toContain('Cash expected is cash taken less cash refunded');
+    expect(close.note).toContain(
+      'Cash expected is cash taken, less cash refunded, less cash paid out',
+    );
     expect(close.day).toBe(today);
     expect(close.stockMovementCount).toBe(4);
     expect(close.firstSaleAt).not.toBeNull();

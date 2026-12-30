@@ -77,6 +77,13 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 | POST   | `/branches/:branchId/stock/transfer`  | product, quantity, to branch      | The stock line, `200`                                |
 | POST   | `/branches/:branchId/stock/adjust`    | product, quantity, reason         | The stock line, `200`                                |
 
+## Expenses, at one branch
+
+| Method | Path                           | Takes                                           | Returns                                       |
+| ------ | ------------------------------ | ----------------------------------------------- | --------------------------------------------- |
+| GET    | `/branches/:branchId/expenses` | window, limit                                   | What the branch paid out, cash and card apart |
+| POST   | `/branches/:branchId/expenses` | category, amount, method, optional day and note | The expense, `201`                            |
+
 ## Purchase orders
 
 | Method | Path                                             | Takes                         | Returns                          |

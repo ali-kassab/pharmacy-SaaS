@@ -58,8 +58,11 @@ export interface DayCloseView {
   taken: { cash: string; card: string; total: string };
   /** What the counter gave back that day, by method, from the returns recorded against its sales. */
   refunded: { cash: string; card: string; storeCredit: string; total: string };
+  /** What the branch paid out that day, by method: cash out of the drawer, or a card payment. */
+  expenses: { cash: string; card: string; total: string };
   /**
-   * What the day says should be in the drawer: cash taken less cash refunded. Store credit never touches the drawer.
+   * What the day says should be in the drawer: cash taken, less cash refunded, less cash paid out. Store credit never
+   * touches the drawer.
    */
   cashExpected: string;
   /**
@@ -823,6 +826,11 @@ export class ReportsService {
             .plus(drawer.creditRefunded)
             .toFixed(2),
         },
+        expenses: {
+          cash: drawer.cashSpent.toFixed(2),
+          card: drawer.cardSpent.toFixed(2),
+          total: drawer.cashSpent.plus(drawer.cardSpent).toFixed(2),
+        },
         cashExpected: drawer.cashExpected.toFixed(2),
         untendered: Prisma.Decimal.max(net.minus(drawer.takenTotal), new Prisma.Decimal(0)).toFixed(
           2,
@@ -837,7 +845,7 @@ export class ReportsService {
         cashReconciled: true,
         cashCount: counted === null ? null : this.toCashCountView(counted, day),
         cashCounts: counts.map((row) => this.toCashCountView(row, day)),
-        note: 'Cash expected is cash taken less cash refunded. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
+        note: 'Cash expected is cash taken, less cash refunded, less cash paid out. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
       };
     });
   }
@@ -933,6 +941,8 @@ export class ReportsService {
     cashRefunded: Prisma.Decimal;
     cardRefunded: Prisma.Decimal;
     creditRefunded: Prisma.Decimal;
+    cashSpent: Prisma.Decimal;
+    cardSpent: Prisma.Decimal;
     cashExpected: Prisma.Decimal;
   }> {
     const tenders = await tx.salePayment.findMany({
@@ -945,6 +955,22 @@ export class ReportsService {
     const refunds = await tx.saleReturn.findMany({
       where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
       select: { refundMethod: true, refundAmount: true },
+    });
+    // Expenses are dated by the day they were spent, not the moment they were entered: a receipt from yesterday is
+    // yesterday's money, even when the counter types it in this morning. The column is a DATE, so the window is turned
+    // into whole display-timezone days first: comparing a DATE with an instant truncates the instant and shifts the
+    // window by a day.
+    const spentFromDay = new Date(`${localDateText(from, DISPLAY_TIME_ZONE)}T00:00:00.000Z`);
+    const spentUntilDay = new Date(
+      `${localDateText(new Date(until.getTime() - 1), DISPLAY_TIME_ZONE)}T00:00:00.000Z`,
+    );
+    const expenses = await tx.expense.findMany({
+      where: {
+        tenantId,
+        branchId,
+        spentOn: { gte: spentFromDay, lte: spentUntilDay },
+      },
+      select: { method: true, amount: true },
     });
 
     const sum = (amounts: Prisma.Decimal[]): Prisma.Decimal =>
@@ -961,6 +987,8 @@ export class ReportsService {
     const creditRefunded = sum(
       refunds.filter((row) => row.refundMethod === 'STORE_CREDIT').map((row) => row.refundAmount),
     );
+    const cashSpent = sum(expenses.filter((row) => row.method === 'CASH').map((row) => row.amount));
+    const cardSpent = sum(expenses.filter((row) => row.method === 'CARD').map((row) => row.amount));
 
     return {
       cashTaken,
@@ -969,7 +997,9 @@ export class ReportsService {
       cashRefunded,
       cardRefunded,
       creditRefunded,
-      cashExpected: cashTaken.minus(cashRefunded),
+      cashSpent,
+      cardSpent,
+      cashExpected: cashTaken.minus(cashRefunded).minus(cashSpent),
     };
   }
 

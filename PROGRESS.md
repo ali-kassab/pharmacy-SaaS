@@ -5709,3 +5709,79 @@ entry. No dependency, no new route; the count body gains an optional window and 
 
 **Next task:** the day close is finished as far as a branch reading goes. The lane moves to the next module of Ali's
 specification.
+
+## Cycle 75: 30 December 2026, 14:46-15:05 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-074, what the branch paid out, and what that does to the drawer
+
+**Why this task.** The day close knows what came in and knows nothing about what went out. A pharmacy pays rent, wages,
+electricity and cleaning out of the same drawer it takes cash into, so a cash expectation that ignores them is wrong by
+every expense of the day, and a profit reading without expenses is not a profit reading. This is the first piece of the
+Finance module in section 8 of the specification, and it is the piece the day close is waiting on.
+
+**Scope completed:** a new `expense` table and module, with `GET /branches/:branchId/expenses` reading a window and
+totalling cash and card apart, and `POST /branches/:branchId/expenses` recording one with a category, an amount, the
+method that paid, an optional day and an optional note. The category is free text, because a pharmacy's costs are its
+own and a list invented here would be too short for the shop or full of entries nobody uses. The day close now reports
+what the branch paid out and takes the cash part out of the drawer expectation: cash taken, less cash refunded, less cash
+paid out. Expenses are dated by the day they were spent, so a receipt from yesterday is yesterday's money even when it is
+typed in this morning.
+
+The date comparison is the one that has caught this project before: `spent_on` is a `DATE`, so the window is turned into
+whole display-timezone days before the query rather than compared against an instant, which would shift the window by a
+day.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the `Expense` model and its relation on `Branch`.
+- `prisma/migrations/20261230171500_expense/migration.sql`: the table, its index, foreign key, positive-amount check,
+  tenant policy and the grant that withholds update and delete.
+- `src/expenses/expenses.dto.ts`, `expenses.service.ts`, `expenses.controller.ts`, `expenses.module.ts`: the module.
+- `src/app.module.ts`: the module registered.
+- `src/reports/reports.service.ts`: expenses in the drawer arithmetic and in the day close.
+- `test/unit/expenses.dto.spec.ts`: four cases for the body.
+- `test/unit/reports.service.spec.ts`: the expenses in the day close, and the count cases given none.
+- `test/integration/expenses-module.spec.ts`: six cases over the API, including the drawer.
+- `test/integration/reports-day-close.spec.ts`: the note now names the expenses.
+- `docs/data-model.md`, `docs/api-routes.md`: the table and the routes.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                     | Result                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------- |
+| An expense is recorded and read back      | `201`, category, amount, method, day and note                                   |
+| Cash and card are totalled apart          | `total 500.00`, `cashTotal 450.00`, `cardTotal 50.00`                           |
+| A window is read, a malformed one refused | A day with nothing reads `count: 0`; `from=30-12-2026` is a `400`               |
+| A missing amount or a bad method refused  | `400`, `amount is required`; `400`, `method must be one of CASH, CARD`          |
+| Another pharmacy is kept out              | `404` on both the write and the list                                            |
+| Cash expenses leave the drawer            | A `50.00` cash sale with `470.00` of cash expenses gives `cashExpected -420.00` |
+| Checks green                              | See below                                                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 39 suites, 420 tests passed |
+| `npm run test:integration` | 43 suites, 388 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, a new module of four files, two changed source files, four test
+files, two documents and this entry. Two new routes; the day close gains one field and its note names the expenses.
+
+**Blockers / risks:**
+
+1. **An expense cannot be corrected.** The table refuses update and delete like every other money record, so a wrong
+   amount waits for a credit or a reversal record that does not exist yet. That is the next piece of Finance.
+2. **The category is free text.** That is honest for a first cut, but two counters will spell electricity two ways and the
+   list will not group. A category table, or a short approved list, is an owner decision.
+3. **Nothing reads a profit yet.** Expenses and takings both exist, but no report subtracts one from the other; that is
+   the reading Finance exists for.
+
+**Next task:** the profit reading, takings less discounts less expenses for a window, which is the number the owner of a
+pharmacy actually looks at.
