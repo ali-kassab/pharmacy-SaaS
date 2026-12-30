@@ -113,17 +113,17 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## Reports
 
-| Method | Path                                | Takes                                  | Returns                                                                                                                                |
-| ------ | ----------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/reports/days`                     | window                                 | The pharmacy's takings per Cairo day                                                                                                   |
-| GET    | `/reports/branches`                 | window                                 | Takings per branch                                                                                                                     |
-| GET    | `/reports/branches/:id/day-close`   | date, default today                    | One branch's day: takings, tenders, refunds, the cash expected, the untendered sales behind the gap, the count, voids, shelf movements |
-| POST   | `/reports/branches/:id/cash-counts` | counted amount, optional date and note | The count, `201`: counted, expected, difference                                                                                        |
-| GET    | `/reports/cashiers`                 | window                                 | Takings per user                                                                                                                       |
-| GET    | `/reports/sales-products`           | window                                 | What sold per product                                                                                                                  |
-| GET    | `/reports/purchases`                | window                                 | What was bought per supplier and product                                                                                               |
-| GET    | `/reports/payables`                 | optional supplier                      | What each supplier is owed                                                                                                             |
-| GET    | `/reports/suppliers/:id/statement`  | window                                 | One supplier's account with a running balance                                                                                          |
+| Method | Path                                | Takes                                          | Returns                                                                                                                                |
+| ------ | ----------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/reports/days`                     | window                                         | The pharmacy's takings per Cairo day                                                                                                   |
+| GET    | `/reports/branches`                 | window                                         | Takings per branch                                                                                                                     |
+| GET    | `/reports/branches/:id/day-close`   | date, default today                            | One branch's day: takings, tenders, refunds, the cash expected, the untendered sales behind the gap, the count, voids, shelf movements |
+| POST   | `/reports/branches/:id/cash-counts` | counted amount, optional date, window and note | The count, `201`: counted, expected, difference, window                                                                                |
+| GET    | `/reports/cashiers`                 | window                                         | Takings per user                                                                                                                       |
+| GET    | `/reports/sales-products`           | window                                         | What sold per product                                                                                                                  |
+| GET    | `/reports/purchases`                | window                                         | What was bought per supplier and product                                                                                               |
+| GET    | `/reports/payables`                 | optional supplier                              | What each supplier is owed                                                                                                             |
+| GET    | `/reports/suppliers/:id/statement`  | window                                         | One supplier's account with a running balance                                                                                          |
 
 ## Audit
 

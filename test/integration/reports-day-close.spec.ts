@@ -218,6 +218,39 @@ describe('branch day close (integration)', () => {
     });
   });
 
+  it('counts a shift inside the day, and the close reports every count of the day', async () => {
+    const today = new Date().toISOString().slice(0, 10);
+
+    const shift = await request(app.getHttpServer())
+      .post(`/reports/branches/${branchA}/cash-counts`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ date: today, from: '09:00', until: '17:00', countedAmount: '10.00' });
+
+    expect(shift.status).toBe(201);
+    expect(shift.body.data).toMatchObject({ day: today, wholeDay: false, countedAmount: '10.00' });
+
+    const close = await call(`/reports/branches/${branchA}/day-close`);
+    expect(close.status).toBe(200);
+    // the shift count is the newest, and the day count is still in the list
+    expect(close.body.data.cashCount.wholeDay).toBe(false);
+    expect(close.body.data.cashCounts).toHaveLength(2);
+    expect(
+      close.body.data.cashCounts.filter((row: { wholeDay: boolean }) => row.wholeDay),
+    ).toHaveLength(1);
+  });
+
+  it('refuses a window that ends before it starts', async () => {
+    const response = await request(app.getHttpServer())
+      .post(`/reports/branches/${branchA}/cash-counts`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ countedAmount: '10.00', from: '17:00', until: '09:00' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('until must be later than from');
+  });
+
   it('refuses a count that is not an amount, and a branch that is not there', async () => {
     const malformed = await request(app.getHttpServer())
       .post(`/reports/branches/${branchA}/cash-counts`)

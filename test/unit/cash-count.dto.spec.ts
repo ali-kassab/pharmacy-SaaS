@@ -33,4 +33,22 @@ describe('parseCashCount', () => {
       messagesOf(() => parseCashCount({ countedAmount: '10.00', date: '25-12-2026' })),
     ).toContain('date must be a calendar date like 2026-12-25');
   });
+
+  it('accepts a shift window inside the day', () => {
+    const parsed = parseCashCount({ countedAmount: '40.00', from: '09:00', until: '17:00' });
+
+    expect(parsed).toMatchObject({ from: '09:00', until: '17:00' });
+  });
+
+  it('refuses half a window, a window that ends before it starts, and a time that is not one', () => {
+    expect(messagesOf(() => parseCashCount({ countedAmount: '10.00', from: '09:00' }))).toContain(
+      'from and until must both be a time of day like 09:00',
+    );
+    expect(
+      messagesOf(() => parseCashCount({ countedAmount: '10.00', from: '17:00', until: '09:00' })),
+    ).toContain('until must be later than from');
+    expect(
+      messagesOf(() => parseCashCount({ countedAmount: '10.00', from: '9am', until: '17:00' })),
+    ).toContain('from and until must both be a time of day like 09:00');
+  });
 });

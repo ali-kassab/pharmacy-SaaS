@@ -5641,3 +5641,71 @@ dependency, one new route.
 
 **Next task:** a shift-level count, for a pharmacy that changes tills mid-day and counts each one, which is the last
 thing the day close cannot express.
+
+## Cycle 74: 30 December 2026, 14:33-14:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-073, a count covers a window, so a pharmacy that changes tills can count each shift
+
+**Why this task.** A count was tied to a day, which suits a pharmacy that counts once at closing and fits badly one that
+changes tills at lunchtime: the second cashier's drawer has no row of its own, and the day's difference is one number for
+two people. A count is a window, and the day is only the widest window a pharmacy uses.
+
+**Scope completed:** `cash_count` now carries `period_start` and `period_end` with a check that the window is ordered, and
+`POST /reports/branches/:id/cash-counts` accepts an optional `from` and `until` as times of day in the pharmacy's
+timezone. Left out, the window is the whole Cairo day, which is what every earlier count was. The expected figure is
+computed over that window from the same tenders and refunds. The day close reports the newest count with a `wholeDay`
+flag and lists every count of the day, newest first, so a shift count and a day count can both be seen. A window that ends
+before it starts is refused, and half a window is refused.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: the two window columns on `CashCount`.
+- `prisma/migrations/20261230143000_cash_count_period/migration.sql`: the columns, a backfill that makes every earlier
+  count a day count, and the ordering check.
+- `src/reports/cash-count.dto.ts`: the optional window, validated.
+- `src/reports/reports.service.ts`: the window arithmetic, `wholeDay`, and the day's list of counts.
+- `test/unit/cash-count.dto.spec.ts`: two cases for the window.
+- `test/unit/reports.service.spec.ts`: a shift count, and `wholeDay` on the day count.
+- `test/integration/reports-day-close.spec.ts`: two cases over the API.
+- `docs/data-model.md`, `docs/api-routes.md`: the window.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                          | Result                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------- |
+| A day count is still a whole-day count         | `wholeDay: true`                                              |
+| A shift is a window inside the day             | `09:00` to `17:00` on a Cairo day reads `07:00Z` to `15:00Z`  |
+| The close reports every count of the day       | Two counts, one shift and one day, newest first               |
+| A window that ends before it starts is refused | `400`, `until must be later than from`                        |
+| Half a window is refused                       | `400`, `from and until must both be a time of day like 09:00` |
+| Checks green                                   | See below                                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 38 suites, 416 tests passed |
+| `npm run test:integration` | 42 suites, 382 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two source files, three test files, two documents and this
+entry. No dependency, no new route; the count body gains an optional window and the close gains a list.
+
+**Blockers / risks:**
+
+1. **A shift is a window, not a roster.** Nothing ties a count to a cashier, so two people sharing a till in one window
+   still share one count. The sales already record who took them, so this is a reading away, but it is a decision about
+   how the pharmacy staffs its tills.
+2. **The day's total can double-count if both a shift and a day are counted.** The list shows both, which is honest, but
+   nothing adds a day's shifts up for you.
+3. **A window may cross a sale.** A sale at 16:59 belongs to the shift that ends at 17:00 by its time, and a refund given
+   at 17:01 belongs to the next shift even against that sale, which is right for a drawer and surprising the first time.
+
+**Next task:** the day close is finished as far as a branch reading goes. The lane moves to the next module of Ali's
+specification.

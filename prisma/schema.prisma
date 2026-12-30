@@ -573,6 +573,9 @@ model CashCount {
   tenantId       String   @map("tenant_id") @db.Uuid
   branchId       String   @map("branch_id") @db.Uuid
   day            DateTime @db.Date
+  /** The window the count covers: the whole day for a day close, a shift for a pharmacy that changes tills. */
+  periodStart    DateTime @map("period_start") @db.Timestamptz(3)
+  periodEnd      DateTime @map("period_end") @db.Timestamptz(3)
   countedAmount  Decimal  @map("counted_amount") @db.Decimal(14, 2)
   expectedAmount Decimal  @map("expected_amount") @db.Decimal(14, 2)
   difference     Decimal  @db.Decimal(14, 2)

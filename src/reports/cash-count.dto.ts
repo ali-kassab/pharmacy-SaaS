@@ -8,11 +8,15 @@ import { BadRequestException } from '@nestjs/common';
  */
 export interface CreateCashCountInput {
   date?: string;
+  /** Optional window inside the day, as HH:MM in the pharmacy's timezone: a shift rather than the whole day. */
+  from?: string;
+  until?: string;
   countedAmount: string;
   note?: string;
 }
 
 const MONEY_PATTERN = /^\d{1,12}(\.\d{1,2})?$/;
+const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MAX_NOTE = 200;
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -39,6 +43,21 @@ export function parseCashCount(input: unknown): CreateCashCountInput {
     }
   }
 
+  let from: string | undefined;
+  let until: string | undefined;
+  if (body.from !== undefined || body.until !== undefined) {
+    const rawFrom = typeof body.from === 'string' ? body.from.trim() : '';
+    const rawUntil = typeof body.until === 'string' ? body.until.trim() : '';
+    if (!TIME_PATTERN.test(rawFrom) || !TIME_PATTERN.test(rawUntil)) {
+      problems.push('from and until must both be a time of day like 09:00');
+    } else if (rawUntil <= rawFrom) {
+      problems.push('until must be later than from');
+    } else {
+      from = rawFrom;
+      until = rawUntil;
+    }
+  }
+
   const countedAmount = typeof body.countedAmount === 'string' ? body.countedAmount.trim() : '';
   if (countedAmount === '') {
     problems.push('countedAmount is required');
@@ -56,6 +75,10 @@ export function parseCashCount(input: unknown): CreateCashCountInput {
   }
 
   const parsed: CreateCashCountInput = { countedAmount };
+  if (from !== undefined && until !== undefined) {
+    parsed.from = from;
+    parsed.until = until;
+  }
   if (date !== undefined) {
     parsed.date = date;
   }

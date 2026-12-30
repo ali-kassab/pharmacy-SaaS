@@ -27,6 +27,11 @@ export interface UntenderedSaleView {
 export interface CashCountView {
   id: string;
   day: string;
+  /** The window counted. The whole day for a day close, a shift for a pharmacy that changes tills. */
+  periodStart: Date;
+  periodEnd: Date;
+  /** True when the window is the whole day, so a reader can tell a shift count from a day count. */
+  wholeDay: boolean;
   countedAmount: string;
   expectedAmount: string;
   /** Counted less expected: negative is short, positive is over. */
@@ -72,6 +77,8 @@ export interface DayCloseView {
   untenderedCount: number;
   /** The latest count of that day's drawer, if anyone counted it. */
   cashCount: CashCountView | null;
+  /** Every count of that day, newest first: a shift count and a day count can both exist. */
+  cashCounts: CashCountView[];
   /** The same limit in words, so it travels with the response rather than with whoever read the code. */
   note: string;
 }
@@ -755,12 +762,31 @@ export class ReportsService {
         },
       });
 
+      const counts = await tx.cashCount.findMany({
+        where: { tenantId, branchId, day: new Date(`${day}T00:00:00.000Z`) },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          day: true,
+          periodStart: true,
+          periodEnd: true,
+          countedAmount: true,
+          expectedAmount: true,
+          difference: true,
+          note: true,
+          countedBy: true,
+          createdAt: true,
+        },
+      });
+
       const counted = await tx.cashCount.findFirst({
         where: { tenantId, branchId, day: new Date(`${day}T00:00:00.000Z`) },
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
           day: true,
+          periodStart: true,
+          periodEnd: true,
           countedAmount: true,
           expectedAmount: true,
           difference: true,
@@ -809,7 +835,8 @@ export class ReportsService {
         })),
         untenderedCount,
         cashReconciled: true,
-        cashCount: counted === null ? null : this.toCashCountView(counted),
+        cashCount: counted === null ? null : this.toCashCountView(counted, day),
+        cashCounts: counts.map((row) => this.toCashCountView(row, day)),
         note: 'Cash expected is cash taken less cash refunded. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
       };
     });
@@ -830,8 +857,18 @@ export class ReportsService {
     const input = parseCashCount(body);
     const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
     const day = input.date ?? today;
-    const from = startOfDay(day, DISPLAY_TIME_ZONE);
-    const until = startOfNextDay(day, DISPLAY_TIME_ZONE);
+    const dayFrom = startOfDay(day, DISPLAY_TIME_ZONE);
+    const dayUntil = startOfNextDay(day, DISPLAY_TIME_ZONE);
+    // A shift is a window inside the day, given as times of day in the pharmacy's timezone. Cairo moves its clocks at
+    // midnight, so a window inside one day needs no offset arithmetic beyond the day's own start.
+    const from =
+      input.from === undefined
+        ? dayFrom
+        : new Date(dayFrom.getTime() + minutesOfDay(input.from) * 60000);
+    const until =
+      input.until === undefined
+        ? dayUntil
+        : new Date(dayFrom.getTime() + minutesOfDay(input.until) * 60000);
 
     return this.tenantPrisma.run(tenantId, async (tx) => {
       const branch = await tx.branch.findFirst({
@@ -850,6 +887,8 @@ export class ReportsService {
           tenantId,
           branchId,
           day: new Date(`${day}T00:00:00.000Z`),
+          periodStart: from,
+          periodEnd: until,
           countedAmount: counted,
           expectedAmount: drawer.cashExpected,
           difference: counted.minus(drawer.cashExpected),
@@ -859,6 +898,8 @@ export class ReportsService {
         select: {
           id: true,
           day: true,
+          periodStart: true,
+          periodEnd: true,
           countedAmount: true,
           expectedAmount: true,
           difference: true,
@@ -868,7 +909,7 @@ export class ReportsService {
         },
       });
 
-      return this.toCashCountView(created);
+      return this.toCashCountView(created, day);
     });
   }
 
@@ -932,19 +973,31 @@ export class ReportsService {
     };
   }
 
-  private toCashCountView(row: {
-    id: string;
-    day: Date;
-    countedAmount: Prisma.Decimal;
-    expectedAmount: Prisma.Decimal;
-    difference: Prisma.Decimal;
-    note: string | null;
-    countedBy: string | null;
-    createdAt: Date;
-  }): CashCountView {
+  private toCashCountView(
+    row: {
+      id: string;
+      day: Date;
+      periodStart: Date;
+      periodEnd: Date;
+      countedAmount: Prisma.Decimal;
+      expectedAmount: Prisma.Decimal;
+      difference: Prisma.Decimal;
+      note: string | null;
+      countedBy: string | null;
+      createdAt: Date;
+    },
+    day: string,
+  ): CashCountView {
+    const dayFrom = startOfDay(day, DISPLAY_TIME_ZONE);
+    const dayUntil = startOfNextDay(day, DISPLAY_TIME_ZONE);
     return {
       id: row.id,
       day: row.day.toISOString().slice(0, 10),
+      periodStart: row.periodStart,
+      periodEnd: row.periodEnd,
+      wholeDay:
+        row.periodStart.getTime() === dayFrom.getTime() &&
+        row.periodEnd.getTime() === dayUntil.getTime(),
       countedAmount: row.countedAmount.toFixed(2),
       expectedAmount: row.expectedAmount.toFixed(2),
       difference: row.difference.toFixed(2),
@@ -953,4 +1006,10 @@ export class ReportsService {
       createdAt: row.createdAt,
     };
   }
+}
+
+/** Minutes from midnight for a time of day the DTO has already validated. */
+function minutesOfDay(text: string): number {
+  const [hours, minutes] = text.split(':');
+  return Number(hours) * 60 + Number(minutes);
 }

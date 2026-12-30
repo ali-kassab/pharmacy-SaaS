@@ -573,10 +573,13 @@ describe('ReportsService', () => {
         },
         cashCount: {
           findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]),
           create: jest.fn().mockImplementation(({ data }) =>
             Promise.resolve({
               id: 'count-1',
               day: data.day,
+              periodStart: data.periodStart,
+              periodEnd: data.periodEnd,
               countedAmount: data.countedAmount,
               expectedAmount: data.expectedAmount,
               difference: data.difference,
@@ -661,15 +664,36 @@ describe('ReportsService', () => {
         expectedAmount: '180.00',
         difference: '-10.00',
         note: 'ten short at the end of the shift',
+        wholeDay: true,
       });
+    });
+
+    it('counts a shift inside the day when a window is given', async () => {
+      const tx = closeTx();
+      const service = serviceWith(tx);
+
+      const count = await service.recordCashCount(TENANT, 'user-1', BRANCH, {
+        date: '2026-12-25',
+        from: '09:00',
+        until: '17:00',
+        countedAmount: '100.00',
+      });
+
+      expect(count.wholeDay).toBe(false);
+      // the Cairo day starts at 22:00 UTC the evening before, so 09:00 is eleven hours into it
+      expect(count.periodStart.toISOString()).toBe('2026-12-25T07:00:00.000Z');
+      expect(count.periodEnd.toISOString()).toBe('2026-12-25T15:00:00.000Z');
     });
 
     it('reports the latest count with the day', async () => {
       const tx = closeTx({
         cashCount: {
+          findMany: jest.fn().mockResolvedValue([]),
           findFirst: jest.fn().mockResolvedValue({
             id: 'count-1',
             day: new Date('2026-12-25T00:00:00.000Z'),
+            periodStart: new Date('2026-12-24T22:00:00.000Z'),
+            periodEnd: new Date('2026-12-25T22:00:00.000Z'),
             countedAmount: new Prisma.Decimal('170.00'),
             expectedAmount: new Prisma.Decimal('180.00'),
             difference: new Prisma.Decimal('-10.00'),
