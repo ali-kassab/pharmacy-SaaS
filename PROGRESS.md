@@ -5575,3 +5575,69 @@ no route change; the day close response gains two fields.
 **Next task:** the day close is now whole for one branch: takings, tenders, refunds, the cash expected, the count and
 the gap. The natural next piece is marking a sale's tender after the fact, so a gap can be closed rather than only read,
 or a shift-level count for a pharmacy that changes tills mid-day.
+
+## Cycle 73: 30 December 2026, 14:14-14:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-072, a tender recorded after the fact, so a day's gap can be closed
+
+**Why this task.** The day close reports the sales that recorded no tender, and until now that list could only be read.
+A till that forgot to say how it was paid left a sale that stayed untendered for ever, and the day's cash expectation
+stayed short of the drawer by exactly that sale. Reading a gap is half the job; closing it is the other half.
+
+**Scope completed:** `POST /branches/:branchId/sales/:id/payments` records the tenders on a completed sale that has
+none, against the sale's own total, and answers with the sale as it now reads. A sale that already records how it was
+paid is refused rather than topped up, because a second set of tenders on one sale is a correction nobody could
+reconcile later. A voided sale is refused, since the void already returned the money. The audit log records the act with
+the amount and the methods. The tender parsing moved into one function, so the sale that takes tenders as it is rung up
+and the sale that takes them later cannot validate them differently.
+
+**Files changed:**
+
+- `src/sales/sales.dto.ts`: `parsePayments` shared, and `parseRecordPayments` for the new body.
+- `src/sales/sales.service.ts`: `recordPayments`.
+- `src/sales/sales.controller.ts`: the route.
+- `test/unit/sales.dto.spec.ts`: two cases for the new body.
+- `test/unit/sales.service.spec.ts`: two cases, the tender recorded and the three refusals.
+- `test/integration/sales-module.spec.ts`: three cases over the API.
+- `docs/api-routes.md`: the route.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| A sale with no tender takes one          | `200`, `payments: [{method: CASH, amount: 12.00}]`, the same on a re-read  |
+| A second set of tenders is refused       | `409`, `This sale already records how it was paid`                         |
+| A tender that does not add up is refused | `409`, `Payments add up to 5.00, and the sale is 12.00`                    |
+| A voided sale cannot be paid             | `409`, `A voided sale cannot be paid: the void already returned the money` |
+| The act is in the audit log              | `sale.payment_recorded` with the amount and the methods                    |
+| Checks green                             | See below                                                                  |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 38 suites, 413 tests passed |
+| `npm run test:integration` | 42 suites, 380 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Three source files, three test files, one document and this entry. No migration, no
+dependency, one new route.
+
+**Blockers / risks:**
+
+1. **A tender can be recorded but not corrected.** The sale_payment table refuses update and delete, so a wrong method
+   recorded here is fixed by a refund, not by an edit. That is the same rule as every other money record, and it is
+   worth knowing before a counter leans on this route.
+2. **Nothing records that a sale was deliberately untendered.** Recording a tender on a walk-in sale that was meant to
+   stay open would be a mistake, and nothing stops it.
+3. **The route does not check the day.** A tender can be recorded on any completed sale of any age, which is right for
+   a correction but means a month's gap can be closed without anyone noticing the month.
+
+**Next task:** a shift-level count, for a pharmacy that changes tills mid-day and counts each one, which is the last
+thing the day close cannot express.

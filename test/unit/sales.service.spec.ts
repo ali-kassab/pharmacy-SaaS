@@ -199,6 +199,111 @@ describe('SalesService', () => {
     expect(sale.payments).toEqual([]);
   });
 
+  it('records the tender on a sale that had none', async () => {
+    const tx = baseTx({
+      sale: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValueOnce({
+            id: 'sale-1',
+            status: 'COMPLETED',
+            total: new Prisma.Decimal('27.35'),
+            payments: [],
+          })
+          .mockResolvedValue({
+            id: 'sale-1',
+            branchId: BRANCH,
+            customerId: null,
+            customer: null,
+            status: 'COMPLETED',
+            subtotal: new Prisma.Decimal('27.35'),
+            discountTotal: new Prisma.Decimal('0'),
+            total: new Prisma.Decimal('27.35'),
+            createdAt: new Date('2026-12-21T12:00:00Z'),
+            lines: [
+              {
+                productId: PRODUCT,
+                quantity: new Prisma.Decimal('1.000'),
+                unitPrice: new Prisma.Decimal('27.3500'),
+                discount: new Prisma.Decimal('0'),
+                lineTotal: new Prisma.Decimal('27.35'),
+                product: { name: 'Panadol' },
+              },
+            ],
+            payments: [{ method: 'CASH', amount: new Prisma.Decimal('27.35') }],
+          }),
+        create: jest.fn(),
+        findMany: jest.fn(),
+      },
+    });
+    const { service } = serviceWith(tx);
+
+    const sale = await service.recordPayments(TENANT, USER, BRANCH, 'sale-1', {
+      payments: [{ method: 'CASH', amount: '27.35' }],
+    });
+
+    expect(tx.salePayment.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ saleId: 'sale-1', method: 'CASH' })],
+    });
+    expect(sale.payments).toEqual([{ method: 'CASH', amount: '27.35' }]);
+  });
+
+  it('refuses to pay a sale twice, or to pay it short', async () => {
+    const paid = baseTx({
+      sale: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'sale-1',
+          status: 'COMPLETED',
+          total: new Prisma.Decimal('27.35'),
+          payments: [{ id: 'payment-1' }],
+        }),
+        create: jest.fn(),
+        findMany: jest.fn(),
+      },
+    });
+    await expect(
+      serviceWith(paid).service.recordPayments(TENANT, USER, BRANCH, 'sale-1', {
+        payments: [{ method: 'CASH', amount: '27.35' }],
+      }),
+    ).rejects.toThrow(/This sale already records how it was paid/);
+
+    const short = baseTx({
+      sale: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'sale-1',
+          status: 'COMPLETED',
+          total: new Prisma.Decimal('27.35'),
+          payments: [],
+        }),
+        create: jest.fn(),
+        findMany: jest.fn(),
+      },
+    });
+    await expect(
+      serviceWith(short).service.recordPayments(TENANT, USER, BRANCH, 'sale-1', {
+        payments: [{ method: 'CASH', amount: '20.00' }],
+      }),
+    ).rejects.toThrow(/Payments add up to 20.00, and the sale is 27.35/);
+
+    const voided = baseTx({
+      sale: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'sale-1',
+          status: 'VOIDED',
+          total: new Prisma.Decimal('27.35'),
+          payments: [],
+        }),
+        create: jest.fn(),
+        findMany: jest.fn(),
+      },
+    });
+    await expect(
+      serviceWith(voided).service.recordPayments(TENANT, USER, BRANCH, 'sale-1', {
+        payments: [{ method: 'CASH', amount: '27.35' }],
+      }),
+    ).rejects.toThrow(/A voided sale cannot be paid/);
+  });
+
   it('writes one movement per batch, in the order the shelf gave them', async () => {
     const tx = baseTx({
       stockBatch: {

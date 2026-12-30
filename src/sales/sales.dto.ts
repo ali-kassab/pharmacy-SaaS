@@ -71,6 +71,71 @@ function readUuid(
   return text;
 }
 
+/**
+ * The tenders on a sale, shared by the sale that takes them as it is rung up and the sale whose till forgot to.
+ *
+ * Left out entirely means no tender was recorded, which is what a walk-in sale looks like; an empty list is refused,
+ * because a sale that says it was paid by nothing is a mistake rather than a choice.
+ */
+function parsePayments(value: unknown, problems: string[]): SalePaymentInput[] {
+  const payments: SalePaymentInput[] = [];
+  if (value === undefined || value === null) {
+    return payments;
+  }
+  if (!Array.isArray(value)) {
+    problems.push('payments must be an array');
+    return payments;
+  }
+  if (value.length === 0) {
+    problems.push('payments must contain at least one tender, or be left out');
+    return payments;
+  }
+  if (value.length > MAX_PAYMENTS) {
+    problems.push(`payments must contain at most ${MAX_PAYMENTS} tenders`);
+    return payments;
+  }
+  value.forEach((rawPayment, index) => {
+    const label = `payments[${index}]`;
+    if (typeof rawPayment !== 'object' || rawPayment === null || Array.isArray(rawPayment)) {
+      problems.push(`${label} must be an object`);
+      return;
+    }
+    const payment = rawPayment as Record<string, unknown>;
+    const method = typeof payment.method === 'string' ? payment.method.trim() : '';
+    if (!PAYMENT_METHODS.includes(method as PaymentMethodInput)) {
+      problems.push(`${label}.method must be one of ${PAYMENT_METHODS.join(', ')}`);
+      return;
+    }
+    const rawAmount = typeof payment.amount === 'string' ? payment.amount.trim() : '';
+    if (!MONEY_PATTERN.test(rawAmount) || Number(rawAmount) <= 0) {
+      problems.push(`${label}.amount must be a positive amount with at most two decimal places`);
+      return;
+    }
+    payments.push({ method: method as PaymentMethodInput, amount: rawAmount });
+  });
+  return payments;
+}
+
+export interface RecordPaymentsInput {
+  payments: SalePaymentInput[];
+}
+
+/** The body that records how a sale was paid after the fact: tenders, and nothing else. */
+export function parseRecordPayments(input: unknown): RecordPaymentsInput {
+  const body = asRecord(input);
+  const problems: string[] = [];
+  const payments = parsePayments(body.payments, problems);
+
+  if (body.payments === undefined || body.payments === null) {
+    problems.push('payments is required');
+  }
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+  return { payments };
+}
+
 export function parseCreateSale(input: unknown): CreateSaleInput {
   const body = asRecord(input);
   const problems: string[] = [];
@@ -151,38 +216,7 @@ export function parseCreateSale(input: unknown): CreateSaleInput {
 
   const customerId = readUuid(body.customerId, 'customerId', problems, false);
 
-  const payments: SalePaymentInput[] = [];
-  if (body.payments !== undefined && body.payments !== null) {
-    if (!Array.isArray(body.payments)) {
-      problems.push('payments must be an array');
-    } else if (body.payments.length === 0) {
-      problems.push('payments must contain at least one tender, or be left out');
-    } else if (body.payments.length > MAX_PAYMENTS) {
-      problems.push(`payments must contain at most ${MAX_PAYMENTS} tenders`);
-    } else {
-      body.payments.forEach((rawPayment, index) => {
-        const label = `payments[${index}]`;
-        if (typeof rawPayment !== 'object' || rawPayment === null || Array.isArray(rawPayment)) {
-          problems.push(`${label} must be an object`);
-          return;
-        }
-        const payment = rawPayment as Record<string, unknown>;
-        const method = typeof payment.method === 'string' ? payment.method.trim() : '';
-        if (!PAYMENT_METHODS.includes(method as PaymentMethodInput)) {
-          problems.push(`${label}.method must be one of ${PAYMENT_METHODS.join(', ')}`);
-          return;
-        }
-        const rawAmount = typeof payment.amount === 'string' ? payment.amount.trim() : '';
-        if (!MONEY_PATTERN.test(rawAmount) || Number(rawAmount) <= 0) {
-          problems.push(
-            `${label}.amount must be a positive amount with at most two decimal places`,
-          );
-          return;
-        }
-        payments.push({ method: method as PaymentMethodInput, amount: rawAmount });
-      });
-    }
-  }
+  const payments = parsePayments(body.payments, problems);
 
   if (problems.length > 0) {
     throw new BadRequestException(problems);

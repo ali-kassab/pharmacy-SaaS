@@ -5,7 +5,7 @@ import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zo
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { DISPLAY_TIME_ZONE, parseListSalesQuery, parseSalesWindow } from './sales-query.dto';
 import { parseCreateReturn } from './sale-returns.dto';
-import { parseCreateSale } from './sales.dto';
+import { parseCreateSale, parseRecordPayments } from './sales.dto';
 
 export interface SaleLineView {
   productId: string;
@@ -791,6 +791,87 @@ export class SalesService {
           lineTotal: line.lineTotal.toFixed(2),
         })),
       };
+    });
+  }
+
+  /**
+   * Records how a sale was paid, after the fact.
+   *
+   * A till that forgot to say how it was paid leaves a sale with no tender, and the day close reports the gap rather
+   * than hiding it. This closes the gap: the tenders are recorded once, against the sale's own total, and the sale then
+   * reads like any other. A sale that already says how it was paid is refused rather than topped up, because a second
+   * set of tenders on one sale is a correction nobody could reconcile later.
+   */
+  async recordPayments(
+    tenantId: string,
+    actorUserId: string,
+    branchId: string,
+    saleId: string,
+    body: unknown,
+  ): Promise<SaleView> {
+    const input = parseRecordPayments(body);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const sale = await tx.sale.findFirst({
+        where: { id: saleId, tenantId, branchId },
+        select: {
+          id: true,
+          status: true,
+          total: true,
+          payments: { select: { id: true } },
+        },
+      });
+      if (!sale) {
+        throw new NotFoundException('Sale not found');
+      }
+      if (sale.status !== 'COMPLETED') {
+        throw new ConflictException(
+          'A voided sale cannot be paid: the void already returned the money',
+        );
+      }
+      if (sale.payments.length > 0) {
+        throw new ConflictException('This sale already records how it was paid');
+      }
+
+      const tendered = input.payments.reduce(
+        (sum, payment) => sum.plus(new Prisma.Decimal(payment.amount)),
+        new Prisma.Decimal(0),
+      );
+      if (!tendered.equals(sale.total)) {
+        throw new ConflictException(
+          `Payments add up to ${tendered.toFixed(2)}, and the sale is ${sale.total.toFixed(2)}`,
+        );
+      }
+
+      await tx.salePayment.createMany({
+        data: input.payments.map((payment) => ({
+          tenantId,
+          saleId: sale.id,
+          method: payment.method,
+          amount: toMoney(new Prisma.Decimal(payment.amount)),
+          createdBy: actorUserId,
+        })),
+      });
+
+      await this.audit.record(
+        {
+          tenantId,
+          actorUserId,
+          branchId,
+          action: 'sale.payment_recorded',
+          entityType: 'sale',
+          entityId: sale.id,
+          metadata: {
+            tendered: tendered.toFixed(2),
+            methods: input.payments.map((payment) => payment.method).join(','),
+          },
+        },
+        tx,
+      );
+
+      return this.loadSale(tx, tenantId, branchId, sale.id);
     });
   }
 

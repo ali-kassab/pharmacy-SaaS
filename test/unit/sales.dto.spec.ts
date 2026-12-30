@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseCreateSale } from '../../src/sales/sales.dto';
+import { parseCreateSale, parseRecordPayments } from '../../src/sales/sales.dto';
 
 const PRODUCT = '11111111-1111-7111-8111-111111111111';
 const OTHER = '22222222-2222-7222-8222-222222222222';
@@ -230,5 +230,17 @@ describe('parseCreateSale', () => {
         }),
       ),
     ).toContain('payments must contain at most 4 tenders');
+  });
+
+  it('reads a body that only records how a sale was paid', () => {
+    const parsed = parseRecordPayments({
+      payments: [{ method: 'CASH', amount: '12.00' }],
+    });
+
+    expect(parsed.payments).toEqual([{ method: 'CASH', amount: '12.00' }]);
+  });
+
+  it('refuses a body with no tenders at all', () => {
+    expect(messagesOf(() => parseRecordPayments({}))).toContain('payments is required');
   });
 });

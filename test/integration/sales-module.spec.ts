@@ -101,6 +101,13 @@ describe('sales module (integration)', () => {
     await owner.$disconnect();
   });
 
+  function post(path: string, tenantId = tenantA, userId = memberOfA) {
+    return request(app.getHttpServer())
+      .post(path)
+      .set('x-dev-user-id', userId)
+      .set('x-tenant-id', tenantId);
+  }
+
   function sell(branchId: string, body: unknown, tenantId = tenantA, userId = memberOfA) {
     return request(app.getHttpServer())
       .post(`/branches/${branchId}/sales`)
@@ -1008,5 +1015,65 @@ describe('sales module (integration)', () => {
 
     expect(sale.status).toBe(201);
     expect(sale.body.data.payments).toEqual([]);
+  });
+
+  // A till that forgot to say how it was paid leaves a sale with no tender, and the day close reports the gap rather
+  // than hiding it. This closes the gap: the tender is recorded once, against the sale's own total.
+
+  it('records the tender on a sale that had none, and the sale reads like any other afterwards', async () => {
+    const productId = await newProduct('Paid later');
+    await receiveBatch(productId, 'GOOD', '2029-09-30', '5');
+    const sale = await sell(branchA, { lines: [{ productId, quantity: '1' }] });
+    expect(sale.status).toBe(201);
+    expect(sale.body.data.payments).toEqual([]);
+
+    const recorded = await post(`/branches/${branchA}/sales/${sale.body.data.id}/payments`).send({
+      payments: [{ method: 'CASH', amount: '12.00' }],
+    });
+
+    expect(recorded.status).toBe(200);
+    expect(recorded.body.data.payments).toEqual([{ method: 'CASH', amount: '12.00' }]);
+
+    const read = await request(app.getHttpServer())
+      .get(`/branches/${branchA}/sales/${sale.body.data.id}`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA);
+    expect(read.body.data.payments).toEqual([{ method: 'CASH', amount: '12.00' }]);
+  });
+
+  it('refuses to record a tender twice, or one that does not add up', async () => {
+    const productId = await newProduct('Paid twice');
+    await receiveBatch(productId, 'GOOD', '2029-10-31', '5');
+    const sale = await sell(branchA, { lines: [{ productId, quantity: '1' }] });
+    const path = `/branches/${branchA}/sales/${sale.body.data.id}/payments`;
+
+    const short = await post(path).send({ payments: [{ method: 'CARD', amount: '5.00' }] });
+    expect(short.status).toBe(409);
+    expect(short.body.message).toMatch(/Payments add up to 5\.00, and the sale is 12\.00/);
+
+    const first = await post(path).send({ payments: [{ method: 'CARD', amount: '12.00' }] });
+    expect(first.status).toBe(200);
+
+    const second = await post(path).send({ payments: [{ method: 'CASH', amount: '12.00' }] });
+    expect(second.status).toBe(409);
+    expect(second.body.message).toMatch(/This sale already records how it was paid/);
+  });
+
+  it('refuses to pay a voided sale', async () => {
+    const productId = await newProduct('Paid voided');
+    await receiveBatch(productId, 'GOOD', '2029-11-30', '5');
+    const sale = await sell(branchA, { lines: [{ productId, quantity: '1' }] });
+    await request(app.getHttpServer())
+      .post(`/branches/${branchA}/sales/${sale.body.data.id}/void`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({});
+
+    const recorded = await post(`/branches/${branchA}/sales/${sale.body.data.id}/payments`).send({
+      payments: [{ method: 'CASH', amount: '12.00' }],
+    });
+
+    expect(recorded.status).toBe(409);
+    expect(recorded.body.message).toMatch(/A voided sale cannot be paid/);
   });
 });
