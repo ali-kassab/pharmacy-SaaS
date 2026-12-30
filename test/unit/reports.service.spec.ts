@@ -759,4 +759,98 @@ describe('ReportsService', () => {
       await expect(service.dayClose(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
     });
   });
+
+  describe('profit', () => {
+    const BRANCH = '22222222-2222-7222-8222-222222222222';
+
+    function profitTx(overrides: Record<string, unknown> = {}) {
+      return baseTx({
+        branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH, name: 'Main' }) },
+        saleLine: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              productId: 'p-costed',
+              quantity: new Prisma.Decimal('2.000'),
+              lineTotal: new Prisma.Decimal('20.00'),
+            },
+            {
+              productId: 'p-never-bought',
+              quantity: new Prisma.Decimal('1.000'),
+              lineTotal: new Prisma.Decimal('12.00'),
+            },
+          ]),
+        },
+        sale: {
+          aggregate: jest.fn().mockResolvedValue({
+            _count: { _all: 2 },
+            _sum: {
+              subtotal: new Prisma.Decimal('32.00'),
+              discountTotal: new Prisma.Decimal('0.00'),
+              total: new Prisma.Decimal('32.00'),
+            },
+          }),
+          groupBy: jest.fn(),
+          findMany: jest.fn(),
+          count: jest.fn(),
+        },
+        purchaseInvoiceLine: {
+          groupBy: jest.fn().mockResolvedValue([
+            {
+              productId: 'p-costed',
+              _sum: {
+                quantity: new Prisma.Decimal('10.000'),
+                lineTotal: new Prisma.Decimal('50.00'),
+              },
+            },
+          ]),
+        },
+        expense: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ method: 'CASH', amount: new Prisma.Decimal('5.00') }]),
+        },
+        ...overrides,
+      });
+    }
+
+    it('takes the cost of the goods and the expenses off the takings', async () => {
+      const service = serviceWith(profitTx());
+
+      const profit = await service.profit(TENANT, BRANCH, {});
+
+      expect(profit).toMatchObject({
+        saleCount: 2,
+        gross: '32.00',
+        net: '32.00',
+        // two boxes at the average cost of 5.00 each
+        costOfGoods: '10.00',
+        // the product never bought cannot be costed, so its revenue is reported apart
+        uncostedSales: '12.00',
+        expenses: { cash: '5.00', card: '0.00', total: '5.00' },
+        // 32.00 net, less 12.00 uncosted, less 10.00 cost, less 5.00 expenses
+        profit: '5.00',
+      });
+      expect(profit.note).toContain('Estimated');
+    });
+
+    it('says so when nothing has been bought and nothing can be costed', async () => {
+      const service = serviceWith(
+        profitTx({ purchaseInvoiceLine: { groupBy: jest.fn().mockResolvedValue([]) } }),
+      );
+
+      const profit = await service.profit(TENANT, BRANCH, {});
+
+      expect(profit.costOfGoods).toBe('0.00');
+      expect(profit.uncostedSales).toBe('32.00');
+      expect(profit.profit).toBe('-5.00');
+    });
+
+    it('refuses a branch that is not in this pharmacy', async () => {
+      const service = serviceWith(
+        profitTx({ branch: { findFirst: jest.fn().mockResolvedValue(null) } }),
+      );
+
+      await expect(service.profit(TENANT, BRANCH, {})).rejects.toThrow(NotFoundException);
+    });
+  });
 });

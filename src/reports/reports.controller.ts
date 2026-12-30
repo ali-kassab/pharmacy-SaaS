@@ -14,6 +14,7 @@ import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-c
 import {
   BranchPerformanceView,
   CashCountView,
+  ProfitView,
   CashierPerformanceView,
   DailyReportView,
   DayCloseView,
@@ -102,6 +103,19 @@ export class ReportsController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: CashierPerformanceView[] }> {
     return { data: await this.reports.cashiers(this.context(request).tenantId, query) };
+  }
+
+  /** What the branch made in a window: takings, less the cost of the goods, less what it paid out. */
+  @Get('branches/:id/profit')
+  async profit(
+    @Req() request: RequestWithTenantContext,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: ProfitView }> {
+    if (!isUuid(id)) {
+      throw new BadRequestException(['id must be a UUID']);
+    }
+    return { data: await this.reports.profit(this.context(request).tenantId, id, query) };
   }
 
   /** Records what the person closing the till counted, against what the day says should be there. */

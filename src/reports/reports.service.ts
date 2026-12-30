@@ -12,6 +12,11 @@ import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCashCount } from './cash-count.dto';
 
+/** Money to two places, rounded half up, which is how every figure in this system is written. */
+function toMoney(value: Prisma.Decimal): Prisma.Decimal {
+  return value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+}
+
 /** A day with more untendered sales than this is a day to fix, not a list to read: the count still says how many. */
 const UNTENDERED_LIST_LIMIT = 50;
 
@@ -28,6 +33,26 @@ export interface UntenderedSaleView {
   createdAt: Date;
   total: string;
   createdBy: string | null;
+}
+
+export interface ProfitView {
+  branchId: string;
+  branchName: string;
+  from: string | null;
+  to: string | null;
+  saleCount: number;
+  gross: string;
+  discounts: string;
+  net: string;
+  /** What the goods sold cost, at the average price the pharmacy has bought them for. */
+  costOfGoods: string;
+  /** Revenue from products the pharmacy has never bought, which cannot be costed and so cannot be in the profit. */
+  uncostedSales: string;
+  expenses: { cash: string; card: string; total: string };
+  /** Net sales that could be costed, less their cost, less the branch's expenses. */
+  profit: string;
+  /** The same limit in words, so it travels with the response rather than with whoever read the code. */
+  note: string;
 }
 
 export interface CashCountView {
@@ -852,6 +877,113 @@ export class ReportsService {
         cashCount: counted === null ? null : this.toCashCountView(counted, day),
         cashCounts: counts.map((row) => this.toCashCountView(row, day)),
         note: 'Cash expected is cash taken, less cash refunded, less cash paid out. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
+      };
+    });
+  }
+
+  /**
+   * What the branch made: its takings less what the goods cost and less what it paid out.
+   *
+   * The cost is an estimate and says so. A pharmacy does not record the cost of each box as it sells it, so the figure
+   * comes from the average price it has paid for that product across its purchase invoices. A product the pharmacy has
+   * never bought has no cost at all, and its revenue is reported as uncosted rather than counted as pure profit, because
+   * a product with no cost is a gap in the books and not a margin.
+   *
+   * Expenses are the branch's own for the window, by the day they were spent.
+   */
+  async profit(tenantId: string, branchId: string, query: unknown): Promise<ProfitView> {
+    const window = parseDateWindow(query);
+    const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+    const from = window.from ?? startOfDay(today, DISPLAY_TIME_ZONE);
+    const until = window.until ?? startOfNextDay(today, DISPLAY_TIME_ZONE);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const branch = await tx.branch.findFirst({
+        where: { id: branchId, tenantId },
+        select: { id: true, name: true },
+      });
+      if (!branch) {
+        throw new NotFoundException('Branch not found');
+      }
+
+      const sold = await tx.saleLine.findMany({
+        where: {
+          tenantId,
+          sale: { branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
+        },
+        select: { productId: true, quantity: true, lineTotal: true },
+      });
+
+      const sales = await tx.sale.aggregate({
+        where: { tenantId, branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
+        _count: { _all: true },
+        _sum: { subtotal: true, discountTotal: true, total: true },
+      });
+
+      // The average price paid for each product, across every purchase invoice the pharmacy has. The line total over the
+      // quantity is the same arithmetic as the unit cost weighted by what was bought, and it is one query.
+      const bought = await tx.purchaseInvoiceLine.groupBy({
+        by: ['productId'],
+        where: { tenantId },
+        _sum: { quantity: true, lineTotal: true },
+      });
+      const averageCost = new Map<string, Prisma.Decimal>();
+      for (const row of bought) {
+        const quantity = row._sum.quantity ?? new Prisma.Decimal(0);
+        const total = row._sum.lineTotal ?? new Prisma.Decimal(0);
+        if (quantity.greaterThan(0)) {
+          averageCost.set(row.productId, total.div(quantity));
+        }
+      }
+
+      let costOfGoods = new Prisma.Decimal(0);
+      let uncostedSales = new Prisma.Decimal(0);
+      for (const line of sold) {
+        const cost = averageCost.get(line.productId);
+        if (cost === undefined) {
+          uncostedSales = uncostedSales.plus(line.lineTotal);
+          continue;
+        }
+        costOfGoods = costOfGoods.plus(line.quantity.mul(cost));
+      }
+
+      const spentDays = dateColumnDays(from, until, DISPLAY_TIME_ZONE);
+      const expenses = await tx.expense.findMany({
+        where: { tenantId, branchId, spentOn: { gte: spentDays.from, lte: spentDays.until } },
+        select: { method: true, amount: true },
+      });
+      const cashSpent = expenses
+        .filter((row) => row.method === 'CASH')
+        .reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0));
+      const cardSpent = expenses
+        .filter((row) => row.method === 'CARD')
+        .reduce((sum, row) => sum.plus(row.amount), new Prisma.Decimal(0));
+
+      const zero = new Prisma.Decimal(0);
+      const gross = sales._sum.subtotal ?? zero;
+      const discounts = sales._sum.discountTotal ?? zero;
+      const net = sales._sum.total ?? zero;
+      const costed = net.minus(uncostedSales);
+      const profit = costed.minus(toMoney(costOfGoods)).minus(cashSpent).minus(cardSpent);
+
+      return {
+        branchId: branch.id,
+        branchName: branch.name,
+        from: window.from === undefined ? null : window.from.toISOString(),
+        to: window.until === undefined ? null : window.until.toISOString(),
+        saleCount: sales._count._all,
+        gross: gross.toFixed(2),
+        discounts: discounts.toFixed(2),
+        net: net.toFixed(2),
+        costOfGoods: toMoney(costOfGoods).toFixed(2),
+        uncostedSales: uncostedSales.toFixed(2),
+        expenses: {
+          cash: cashSpent.toFixed(2),
+          card: cardSpent.toFixed(2),
+          total: cashSpent.plus(cardSpent).toFixed(2),
+        },
+        profit: profit.toFixed(2),
+        note: 'Estimated: the cost of goods is the average price the pharmacy has paid for each product across its purchase invoices. Sales of products never bought are reported as uncosted and left out of the profit.',
       };
     });
   }

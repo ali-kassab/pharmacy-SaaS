@@ -5851,3 +5851,70 @@ dependency, no route change.
 
 **Next task:** the profit reading, takings less discounts less expenses for a window, which is the number the owner of a
 pharmacy actually looks at.
+
+## Cycle 77: 30 December 2026, 17:15-17:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-076, what the branch made: takings, less the cost of the goods, less what it paid out
+
+**Why this task.** Section 8 of the specification asks for estimated profit, and section 9 warns against inventing
+figures. The pharmacy now has takings, the cost it paid on its purchase invoices, and what it pays out. A profit reading
+is the number an owner looks at first, and it is the reason the last two cycles existed.
+
+**Scope completed:** `GET /reports/branches/:branchId/profit` for a window, defaulting to today, reporting the sale count,
+gross, discounts and net takings, the cost of the goods sold, the branch's expenses by method, and the profit between
+them. The cost of goods is the average price the pharmacy has paid for each product across its purchase invoices, which
+is the estimate section 9 allows and the response says so in a note. A product the pharmacy has never bought has no cost,
+so its revenue is reported as `uncostedSales` and left out of the profit rather than counted as pure margin: a product
+with no cost is a gap in the books, not a 100 percent profit. The window is the display-timezone day window, and the
+expense read goes through `dateColumnDays` so the last day of a window is included.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: `profit`, the `ProfitView`, and a local `toMoney`.
+- `src/reports/reports.controller.ts`: the route.
+- `test/unit/reports.service.spec.ts`: three cases, the arithmetic, a branch that has bought nothing, and a branch that is
+  not there.
+- `test/integration/reports-profit.spec.ts`: three cases over the API with a real purchase invoice as the cost.
+- `docs/api-routes.md`: the route.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                             | Result                                                                           |
+| ------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Takings, cost and expenses are reported           | `net 32.00`, `costOfGoods 10.00`, `expenses 5.00` on a two-line sale             |
+| The cost is the average paid                      | Ten boxes bought for `50.00`, two sold, `10.00` cost                             |
+| A product never bought is reported apart          | `uncostedSales 12.00`, and the profit leaves it out                              |
+| The profit is the difference                      | `32.00` less `12.00` uncosted, less `10.00` cost, less `5.00` expenses is `5.00` |
+| An empty window is zero                           | `saleCount 0`, `profit 0.00`                                                     |
+| A malformed window or a missing branch is refused | `400` and `404`                                                                  |
+| Checks green                                      | See below                                                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 39 suites, 426 tests passed |
+| `npm run test:integration` | 44 suites, 392 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files, two test files, one document and this entry. No migration, no dependency,
+one new route.
+
+**Blockers / risks:**
+
+1. **The cost is an average, not the cost of the box that left.** A pharmacy that bought the same product cheaply and then
+   expensively has one blended cost, so a sale of the expensive stock looks better than it was. Costing each batch on
+   receipt would fix it and is a change to how stock is received, not to this report.
+2. **Returns are not taken off the cost.** A returned box goes back on the shelf and its revenue is out of the takings,
+   but the goods-cost side does not yet reverse, so a day with returns reads a little worse than it is.
+3. **Expenses are the branch's, not the product's.** Nothing allocates rent or wages across products, which is right for a
+   branch reading and useless for deciding what to stock.
+
+**Next task:** returns on the cost side of the profit, or the next module of the specification: prescriptions, orders and
+delivery, or notifications.
