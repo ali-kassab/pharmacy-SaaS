@@ -66,6 +66,9 @@ describe('branch day close (integration)', () => {
   afterAll(async () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
+    await owner.saleReturnLine.deleteMany({ where: { tenantId: tenants } });
+    await owner.saleReturn.deleteMany({ where: { tenantId: tenants } });
+    await owner.salePayment.deleteMany({ where: { tenantId: tenants } });
     await owner.stockMovement.deleteMany({ where: { tenantId: tenants } });
     await owner.saleLine.deleteMany({ where: { tenantId: tenants } });
     await owner.sale.deleteMany({ where: { tenantId: tenants } });
@@ -133,12 +136,54 @@ describe('branch day close (integration)', () => {
       net: '54.70',
       voidCount: 1,
       voidValue: '82.05',
-      cashReconciled: false,
+      cashReconciled: true,
     });
-    expect(close.note).toContain('does not show whether the drawer balanced');
+    // neither sale sent a tender, so the day knows what it took and not how: reported, not assumed paid
+    expect(close.taken).toEqual({ cash: '0.00', card: '0.00', total: '0.00' });
+    expect(close.untendered).toBe('54.70');
+    expect(close.note).toContain('Cash expected is cash taken less cash refunded');
     expect(close.day).toBe(today);
     expect(close.stockMovementCount).toBe(4);
     expect(close.firstSaleAt).not.toBeNull();
+  });
+
+  it('counts the drawer: cash taken less cash refunded, and store credit apart', async () => {
+    const sale = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/sales`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({
+        lines: [{ productId: panadol, quantity: '2' }],
+        payments: [
+          { method: 'CASH', amount: '40.00' },
+          { method: 'CARD', amount: '14.70' },
+        ],
+      });
+    expect(sale.status).toBe(201);
+
+    // a split sale falls to store credit, so the drawer is not touched by this one
+    const returned = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/sales/${sale.body.data.id}/returns`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ lines: [{ productId: panadol, quantity: '1' }], reason: 'one box came back' });
+    expect(returned.status).toBe(201);
+    expect(returned.body.data.refundMethod).toBe('STORE_CREDIT');
+
+    const response = await call(`/reports/branches/${branchA}/day-close`);
+
+    expect(response.status).toBe(200);
+    const close = response.body.data;
+    expect(close.taken).toEqual({ cash: '40.00', card: '14.70', total: '54.70' });
+    expect(close.refunded).toEqual({
+      cash: '0.00',
+      card: '0.00',
+      storeCredit: '27.35',
+      total: '27.35',
+    });
+    expect(close.cashExpected).toBe('40.00');
+    expect(close.untendered).toBe('54.70');
+    expect(close.cashReconciled).toBe(true);
   });
 
   it('reads the day it is asked for, and an empty day reads as zero', async () => {

@@ -64,8 +64,8 @@ report.
 **What would change if he names more (a wallet, a bank transfer, insurance):** the value is added to the enum, which
 is one migration and no change to any reading.
 
-**Where:** the payment recorded against a sale, and the day close, which today says in its own response that it is
-not a cash reconciliation.
+**Where:** the payment recorded against a sale, and the day close, which reads those tenders and the refunds to say
+what the drawer should hold.
 
 **What it does now that it is built:** `sale_payment` records one row per tender against a sale, `CASH` or `CARD`, with
 the amount. A sale can be split across both. When the counter says how it was paid, the tenders must add up to the sale

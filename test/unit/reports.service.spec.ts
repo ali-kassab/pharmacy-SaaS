@@ -550,6 +550,18 @@ describe('ReportsService', () => {
           create: jest.fn(),
           count: jest.fn().mockResolvedValue(9),
         },
+        salePayment: {
+          findMany: jest.fn().mockResolvedValue([
+            { method: 'CASH', amount: new Prisma.Decimal('200.00') },
+            { method: 'CARD', amount: new Prisma.Decimal('90.00') },
+          ]),
+        },
+        saleReturn: {
+          findMany: jest.fn().mockResolvedValue([
+            { refundMethod: 'CASH', refundAmount: new Prisma.Decimal('20.00') },
+            { refundMethod: 'STORE_CREDIT', refundAmount: new Prisma.Decimal('12.00') },
+          ]),
+        },
         ...overrides,
       });
     }
@@ -570,9 +582,34 @@ describe('ReportsService', () => {
         voidCount: 2,
         voidValue: '100.00',
         stockMovementCount: 9,
-        cashReconciled: false,
+        taken: { cash: '200.00', card: '90.00', total: '290.00' },
+        refunded: { cash: '20.00', card: '0.00', storeCredit: '12.00', total: '32.00' },
+        cashExpected: '180.00',
+        untendered: '0.00',
+        cashReconciled: true,
       });
       expect(close.firstSaleAt).toEqual(new Date('2026-12-25T07:00:00Z'));
+    });
+
+    it('reports sales with no tender as untendered rather than as cash', async () => {
+      const service = serviceWith(
+        closeTx({
+          salePayment: { findMany: jest.fn().mockResolvedValue([]) },
+          saleReturn: { findMany: jest.fn().mockResolvedValue([]) },
+        }),
+      );
+
+      const close = await service.dayClose(TENANT, BRANCH, { date: '2026-12-25' });
+
+      expect(close.taken).toEqual({ cash: '0.00', card: '0.00', total: '0.00' });
+      expect(close.refunded).toEqual({
+        cash: '0.00',
+        card: '0.00',
+        storeCredit: '0.00',
+        total: '0.00',
+      });
+      expect(close.cashExpected).toBe('0.00');
+      expect(close.untendered).toBe('290.00');
     });
 
     it('reads the day as a Cairo day, midnight to midnight', async () => {

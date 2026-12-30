@@ -5374,3 +5374,68 @@ documents and this entry. Two new routes on the customers controller; nothing ex
 
 **Next task:** the day close reconciling cash against the tenders and refunds that now exist, which is the reading the
 day close has been saying in its own response that it cannot do.
+
+## Cycle 70: 30 December 2026, 05:14-05:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-069, the day close counts the drawer
+
+**Why this task.** The day close has been saying in its own response that it cannot show whether the drawer balanced,
+because a sale recorded no tender. Cycle 67 gave the counter cash and card, cycle 68 gave it refunds, so the reading the
+response has been apologising for can finally be made. A till count is the first thing a pharmacist does at closing, and
+a report that cannot answer it is a report they stop opening.
+
+**Scope completed:** the day close now reports what the counter took by method and what it gave back by method, both for
+the Cairo day, and from them the cash the drawer should hold: cash taken less cash refunded. Card and store credit never
+touch the drawer and are reported apart. Sales that recorded no tender are counted in `untendered` rather than assumed
+paid, because a zero that looks like a balance is a number somebody would trust. `cashReconciled` is now true and the
+note says what the figure means and what it leaves out. Voids still count on the day they were performed, and a voided
+sale's tenders are left out of the drawer's expectation by the status filter.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: the day close's tender and refund reads, and the new figures.
+- `test/unit/reports.service.spec.ts`: the new figures, and a case for a day with no tenders at all.
+- `test/integration/reports-day-close.spec.ts`: the existing day close case updated, a new case that takes a split
+  payment and returns one box, and the cleanup for the two new tables.
+- `DECISIONS.md`, `docs/api-routes.md`: the day close now reads the tenders.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                            | Result                                                                 |
+| ------------------------------------------------ | ---------------------------------------------------------------------- |
+| Takings are split by method                      | `taken: {cash: 40.00, card: 14.70, total: 54.70}` on a split sale      |
+| Refunds are split by method                      | `refunded: {cash: 0.00, card: 0.00, storeCredit: 27.35, total: 27.35}` |
+| The drawer expectation is cash less cash refunds | `cashExpected: 40.00`, and store credit leaves it alone                |
+| Sales with no tender are reported, not assumed   | `untendered: 54.70` on the day's earlier sales                         |
+| The response says it can be reconciled           | `cashReconciled: true`, with a note naming what it leaves out          |
+| An empty day reads as zero                       | The `2020-01-01` case still passes                                     |
+| Checks green                                     | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 37 suites, 403 tests passed |
+| `npm run test:integration` | 42 suites, 375 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One source file, two test files, two documents and this entry. No migration, no dependency,
+no route change; the day close response gains five fields and stops saying it cannot answer the question.
+
+**Blockers / risks:**
+
+1. **A count of the drawer is still a person's job.** The report says what should be there; nothing records what was
+   counted, so the difference is worked out by hand. A cash count record is its own task.
+2. **`untendered` is a total, not a list.** A day with a gap says how much, not which sales, so finding them means
+   reading the day's sales.
+3. **A refund counts on the day it was given, even against an older sale.** That is right for a drawer and wrong for a
+   reading of the day's trading, which now has to subtract it.
+
+**Next task:** the cash count, so the drawer's expectation can be checked against what was counted and the difference
+recorded, or the sale list behind `untendered`.

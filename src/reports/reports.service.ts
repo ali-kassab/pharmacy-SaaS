@@ -26,11 +26,20 @@ export interface DayCloseView {
   voidCount: number;
   voidValue: string;
   stockMovementCount: number;
+  /** What the counter took that day, by method, from the tenders recorded on its sales. */
+  taken: { cash: string; card: string; total: string };
+  /** What the counter gave back that day, by method, from the returns recorded against its sales. */
+  refunded: { cash: string; card: string; storeCredit: string; total: string };
   /**
-   * Always false for now. A sale records no tender, so this reading knows what was taken and not what was in the
-   * drawer; a till that balanced cannot be claimed from it, and a zero that looks like a balance is a number
-   * somebody would trust.
+   * What the day says should be in the drawer: cash taken less cash refunded. Store credit never touches the drawer.
    */
+  cashExpected: string;
+  /**
+   * Sales that recorded no tender, so nothing can be checked against them. They are reported rather than assumed
+   * paid, because a zero that looks like a balance is a number somebody would trust.
+   */
+  untendered: string;
+  /** True now that the tenders and the returns exist: the drawer can be checked against `cashExpected`. */
   cashReconciled: boolean;
   /** The same limit in words, so it travels with the response rather than with whoever read the code. */
   note: string;
@@ -689,7 +698,46 @@ export class ReportsService {
         where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
       });
 
+      // The tenders on that day's completed sales. A voided sale keeps its rows, so the status filter is what keeps
+      // the money it took out of the drawer's expectation.
+      const tenders = await tx.salePayment.findMany({
+        where: {
+          tenantId,
+          sale: { branchId, status: 'COMPLETED', createdAt: { gte: from, lt: until } },
+        },
+        select: { method: true, amount: true },
+      });
+      // Returns count on the day they were given, not the day of the sale they came from, for the same reason voids
+      // do: the drawer is counted at the end of a shift.
+      const refunds = await tx.saleReturn.findMany({
+        where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
+        select: { refundMethod: true, refundAmount: true },
+      });
+
       const zero = new Prisma.Decimal(0);
+      const sumOf = (
+        rows: {
+          method?: string;
+          refundMethod?: string;
+          amount?: Prisma.Decimal;
+          refundAmount?: Prisma.Decimal;
+        }[],
+        method: string,
+      ): Prisma.Decimal =>
+        rows
+          .filter((row) => (row.method ?? row.refundMethod) === method)
+          .reduce(
+            (running, row) => running.plus(row.amount ?? row.refundAmount ?? zero),
+            new Prisma.Decimal(0),
+          );
+
+      const cashTaken = sumOf(tenders, 'CASH');
+      const cardTaken = sumOf(tenders, 'CARD');
+      const takenTotal = cashTaken.plus(cardTaken);
+      const cashRefunded = sumOf(refunds, 'CASH');
+      const cardRefunded = sumOf(refunds, 'CARD');
+      const creditRefunded = sumOf(refunds, 'STORE_CREDIT');
+      const net = sales._sum.total ?? zero;
 
       return {
         branchId: branch.id,
@@ -704,8 +752,21 @@ export class ReportsService {
         voidCount: voids.length,
         voidValue: voidValue.toFixed(2),
         stockMovementCount: movements,
-        cashReconciled: false,
-        note: 'Takings only: a sale records no tender yet, so this does not show whether the drawer balanced.',
+        taken: {
+          cash: cashTaken.toFixed(2),
+          card: cardTaken.toFixed(2),
+          total: takenTotal.toFixed(2),
+        },
+        refunded: {
+          cash: cashRefunded.toFixed(2),
+          card: cardRefunded.toFixed(2),
+          storeCredit: creditRefunded.toFixed(2),
+          total: cashRefunded.plus(cardRefunded).plus(creditRefunded).toFixed(2),
+        },
+        cashExpected: cashTaken.minus(cashRefunded).toFixed(2),
+        untendered: Prisma.Decimal.max(net.minus(takenTotal), new Prisma.Decimal(0)).toFixed(2),
+        cashReconciled: true,
+        note: 'Cash expected is cash taken less cash refunded. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',
       };
     });
   }
