@@ -46,6 +46,8 @@ export interface ProfitView {
   net: string;
   /** What the goods sold cost, at the average price the pharmacy has bought them for. */
   costOfGoods: string;
+  /** What the customer was given back in the window, and what those returned goods had cost. */
+  returns: { refunded: string; costOfGoods: string };
   /** Revenue from products the pharmacy has never bought, which cannot be costed and so cannot be in the profit. */
   uncostedSales: string;
   expenses: { cash: string; card: string; total: string };
@@ -947,6 +949,31 @@ export class ReportsService {
         costOfGoods = costOfGoods.plus(line.quantity.mul(cost));
       }
 
+      // A return takes revenue back and puts the goods back on the shelf, so both sides of the profit move: the refund
+      // comes off the takings and the returned goods come off the cost. A returned product the pharmacy never bought
+      // takes its revenue out of the uncosted side, which is where that revenue went in.
+      const returned = await tx.saleReturn.findMany({
+        where: { tenantId, branchId, createdAt: { gte: from, lt: until } },
+        select: {
+          refundAmount: true,
+          lines: { select: { productId: true, quantity: true, lineTotal: true } },
+        },
+      });
+      let refunded = new Prisma.Decimal(0);
+      let returnedCost = new Prisma.Decimal(0);
+      let uncostedReturns = new Prisma.Decimal(0);
+      for (const entry of returned) {
+        refunded = refunded.plus(entry.refundAmount);
+        for (const line of entry.lines) {
+          const cost = averageCost.get(line.productId);
+          if (cost === undefined) {
+            uncostedReturns = uncostedReturns.plus(line.lineTotal);
+            continue;
+          }
+          returnedCost = returnedCost.plus(line.quantity.mul(cost));
+        }
+      }
+
       const spentDays = dateColumnDays(from, until, DISPLAY_TIME_ZONE);
       const expenses = await tx.expense.findMany({
         where: { tenantId, branchId, spentOn: { gte: spentDays.from, lte: spentDays.until } },
@@ -963,8 +990,14 @@ export class ReportsService {
       const gross = sales._sum.subtotal ?? zero;
       const discounts = sales._sum.discountTotal ?? zero;
       const net = sales._sum.total ?? zero;
-      const costed = net.minus(uncostedSales);
-      const profit = costed.minus(toMoney(costOfGoods)).minus(cashSpent).minus(cardSpent);
+      const netAfterReturns = net.minus(refunded);
+      const uncostedAfterReturns = Prisma.Decimal.max(
+        uncostedSales.minus(uncostedReturns),
+        new Prisma.Decimal(0),
+      );
+      const costed = netAfterReturns.minus(uncostedAfterReturns);
+      const goodsCost = toMoney(Prisma.Decimal.max(costOfGoods.minus(returnedCost), zero));
+      const profit = costed.minus(goodsCost).minus(cashSpent).minus(cardSpent);
 
       return {
         branchId: branch.id,
@@ -975,7 +1008,8 @@ export class ReportsService {
         gross: gross.toFixed(2),
         discounts: discounts.toFixed(2),
         net: net.toFixed(2),
-        costOfGoods: toMoney(costOfGoods).toFixed(2),
+        costOfGoods: goodsCost.toFixed(2),
+        returns: { refunded: refunded.toFixed(2), costOfGoods: toMoney(returnedCost).toFixed(2) },
         uncostedSales: uncostedSales.toFixed(2),
         expenses: {
           cash: cashSpent.toFixed(2),
@@ -983,7 +1017,7 @@ export class ReportsService {
           total: cashSpent.plus(cardSpent).toFixed(2),
         },
         profit: profit.toFixed(2),
-        note: 'Estimated: the cost of goods is the average price the pharmacy has paid for each product across its purchase invoices. Sales of products never bought are reported as uncosted and left out of the profit.',
+        note: 'Estimated: the cost of goods is the average price the pharmacy has paid for each product across its purchase invoices, less the cost of what came back. Sales of products never bought are reported as uncosted and left out of the profit. Refunds given in the window come off the takings.',
       };
     });
   }

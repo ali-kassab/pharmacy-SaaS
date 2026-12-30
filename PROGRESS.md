@@ -5918,3 +5918,65 @@ one new route.
 
 **Next task:** returns on the cost side of the profit, or the next module of the specification: prescriptions, orders and
 delivery, or notifications.
+
+## Cycle 78: 30 December 2026, 20:14-20:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-077, a return comes off both sides of the profit
+
+**Why this task.** The profit reading shipped last cycle with a known wrong number in it: a return took revenue out of
+the day but nothing off the cost, so a day with returns read worse than the day actually was. A report that is wrong in a
+direction is worse than no report, because it is believed.
+
+**Scope completed:** the profit reading now reads the window's returns. The refund comes off the takings and the returned
+goods come off the cost of goods, so both sides move together. A returned product the pharmacy never bought takes its
+revenue out of the uncosted side, which is where that revenue went in, and the cost of goods is floored at zero so a
+window with more returns than sales cannot report a negative cost. The response carries the return figures in their own
+field, and the note says the refunds come off the takings.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: the return read, the two-sided arithmetic, and the `returns` field.
+- `test/unit/reports.service.spec.ts`: a return on both sides, and the default fixture given no returns.
+- `test/integration/reports-profit.spec.ts`: a real return through the API, then the profit.
+- `docs/api-routes.md`: the route says what it now subtracts.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                   | Result                                                           |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| A return is reported on its own         | `returns: {refunded: 10.00, costOfGoods: 5.00}`                  |
+| The refund comes off the takings        | `32.00` net less `10.00` refund                                  |
+| The returned goods come off the cost    | `10.00` cost becomes `5.00` after one of two boxes came back     |
+| The profit moves by both                | `5.00` before the return, `0.00` after                           |
+| An uncosted return stays off the profit | Its revenue leaves the uncosted side rather than becoming margin |
+| Checks green                            | See below                                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 39 suites, 427 tests passed |
+| `npm run test:integration` | 44 suites, 393 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One source file, two test files, one document and this entry. No migration, no dependency, no
+route change.
+
+**Blockers / risks:**
+
+1. **The cost is still a blended average.** A return comes back at the same average cost it left at, so a pharmacy that
+   bought cheaply and then expensively is consistent but not exact.
+2. **A void is not a return here.** A voided sale is already out of the takings by its status, and its stock came back
+   with a movement but no return record, so the cost side of a void is handled by the sale being excluded rather than by
+   the return read.
+3. **Expenses remain the branch's, not the product's.** Unchanged from last cycle, and still the right shape for a branch
+   reading.
+
+**Next task:** the next module of the specification. Prescriptions and orders are both unbuilt and both need owner input
+on the professional and delivery rules, so the lane will read section 8 for the one that does not.

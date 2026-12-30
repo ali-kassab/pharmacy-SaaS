@@ -809,6 +809,7 @@ describe('ReportsService', () => {
             .fn()
             .mockResolvedValue([{ method: 'CASH', amount: new Prisma.Decimal('5.00') }]),
         },
+        saleReturn: { findMany: jest.fn().mockResolvedValue([]) },
         ...overrides,
       });
     }
@@ -831,6 +832,35 @@ describe('ReportsService', () => {
         profit: '5.00',
       });
       expect(profit.note).toContain('Estimated');
+    });
+
+    it('takes a return off both sides: the refund off the takings and the goods off the cost', async () => {
+      const service = serviceWith(
+        profitTx({
+          saleReturn: {
+            findMany: jest.fn().mockResolvedValue([
+              {
+                refundAmount: new Prisma.Decimal('10.00'),
+                lines: [
+                  {
+                    productId: 'p-costed',
+                    quantity: new Prisma.Decimal('1.000'),
+                    lineTotal: new Prisma.Decimal('10.00'),
+                  },
+                ],
+              },
+            ]),
+          },
+        }),
+      );
+
+      const profit = await service.profit(TENANT, BRANCH, {});
+
+      expect(profit.returns).toEqual({ refunded: '10.00', costOfGoods: '5.00' });
+      // 32.00 net less the 10.00 refund is 22.00; less 12.00 uncosted is 10.00; less the 5.00 cost that is left after
+      // the returned box came back; less 5.00 expenses
+      expect(profit.profit).toBe('0.00');
+      expect(profit.costOfGoods).toBe('5.00');
     });
 
     it('says so when nothing has been bought and nothing can be costed', async () => {

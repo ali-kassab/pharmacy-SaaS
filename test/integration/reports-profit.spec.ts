@@ -178,6 +178,29 @@ describe('profit report (integration)', () => {
     expect(response.body.data.note).toContain('Estimated');
   });
 
+  it('takes a return off both sides of the profit', async () => {
+    const sales = await read(`/branches/${branchA}/sales`);
+    expect(sales.status).toBe(200);
+    const saleId = (sales.body.data as { id: string }[])[0].id;
+
+    const returned = await post(`/branches/${branchA}/sales/${saleId}/returns`).send({
+      lines: [{ productId: costed, quantity: '1' }],
+      reason: 'one box came back',
+    });
+    expect(returned.status).toBe(201);
+    expect(returned.body.data.refundMethod).toBe('CASH');
+    expect(returned.body.data.refundAmount).toBe('10.00');
+
+    const response = await read(`/reports/branches/${branchA}/profit`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.returns).toEqual({ refunded: '10.00', costOfGoods: '5.00' });
+    // 32.00 net less the 10.00 refund is 22.00; less 12.00 uncosted is 10.00; less the 5.00 cost left after one box
+    // came back; less 5.00 expenses
+    expect(response.body.data.profit).toBe('0.00');
+    expect(response.body.data.costOfGoods).toBe('5.00');
+  });
+
   it('reads a window, and an empty window is zero', async () => {
     const response = await read(
       `/reports/branches/${branchA}/profit?from=2020-01-01&to=2020-01-02`,
