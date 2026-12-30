@@ -31,7 +31,12 @@ export function parseCreateExpense(input: unknown): CreateExpenseInput {
   const body = asRecord(input);
   const problems: string[] = [];
 
-  const category = typeof body.category === 'string' ? body.category.trim() : '';
+  // A category is the pharmacy's own words, so it is kept as written apart from the shape: lowercased and with its
+  // spaces collapsed, so "Electricity", "electricity" and " electricity " are one category rather than three.
+  const category =
+    typeof body.category === 'string'
+      ? body.category.trim().replace(/\s+/g, ' ').toLowerCase()
+      : '';
   if (category.length < 2) {
     problems.push('category is required and must be at least 2 characters');
   } else if (category.length > MAX_CATEGORY) {

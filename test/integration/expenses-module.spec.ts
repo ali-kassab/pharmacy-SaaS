@@ -153,6 +153,35 @@ describe('expenses module (integration)', () => {
     expect(bad.status).toBe(400);
   });
 
+  it('reads the last day of a window, and groups a category however it was typed', async () => {
+    const one = await post(`/branches/${branchA}/expenses`).send({
+      category: '  Rent  ',
+      amount: '100.00',
+      method: 'CARD',
+      spentOn: '2026-12-01',
+    });
+    expect(one.status).toBe(201);
+    expect(one.body.data.category).toBe('rent');
+
+    const two = await post(`/branches/${branchA}/expenses`).send({
+      category: 'rent',
+      amount: '200.00',
+      method: 'CARD',
+      spentOn: '2026-12-02',
+    });
+    expect(two.status).toBe(201);
+
+    // a window ending on the second must include the second, which is the bug a DATE column and an instant create
+    const list = await read(`/branches/${branchA}/expenses?from=2026-12-01&to=2026-12-02`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.count).toBe(2);
+    expect(list.body.data.total).toBe('300.00');
+    expect(list.body.data.expenses.map((row: { category: string }) => row.category)).toEqual([
+      'rent',
+      'rent',
+    ]);
+  });
+
   it('refuses an expense with no category, no amount or a method the counter does not have', async () => {
     const noAmount = await post(`/branches/${branchA}/expenses`).send({
       category: 'rent',

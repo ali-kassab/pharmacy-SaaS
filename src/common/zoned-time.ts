@@ -98,3 +98,26 @@ export function startOfNextDay(dateText: string, timeZone: string): Date {
 
   return startOfDay(nextText, timeZone);
 }
+
+/**
+ * The whole calendar days a window covers, for comparing against a `DATE` column.
+ *
+ * A `DATE` column holds a day, not an instant, so comparing it with an instant makes PostgreSQL cast one side and the
+ * window silently shifts by a day: an expense typed this morning falls out of today's close. Every query against a
+ * `DATE` column goes through this, so the mistake is made once rather than once per query.
+ *
+ * Both bounds are UTC midnight of the display-timezone day, inclusive at both ends, which is what Prisma sends for a
+ * `DATE` column.
+ */
+export function dateColumnDays(
+  from: Date,
+  until: Date,
+  timeZone: string,
+): { from: Date; until: Date } {
+  const firstDay = localDateText(from, timeZone);
+  const lastDay = localDateText(new Date(until.getTime() - 1), timeZone);
+  return {
+    from: new Date(`${firstDay}T00:00:00.000Z`),
+    until: new Date(`${lastDay}T00:00:00.000Z`),
+  };
+}

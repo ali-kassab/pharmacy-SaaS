@@ -59,4 +59,14 @@ describe('parseCreateExpense', () => {
       ),
     ).toContain('spentOn must be a calendar date like 2026-12-30');
   });
+
+  it('normalises a category so the list can group it', () => {
+    const parsed = parseCreateExpense({
+      category: '  Electricity   BILL ',
+      amount: '10.00',
+      method: 'CASH',
+    });
+
+    expect(parsed.category).toBe('electricity bill');
+  });
 });

@@ -5785,3 +5785,69 @@ files, two documents and this entry. Two new routes; the day close gains one fie
 
 **Next task:** the profit reading, takings less discounts less expenses for a window, which is the number the owner of a
 pharmacy actually looks at.
+
+## Cycle 76: 30 December 2026, 15:05-15:20 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-075, the date window in one function, and categories that group
+
+**Why this task.** Two things from the last cycle, both worth a small task rather than a note. The first: the
+`DATE`-against-instant mistake that shifted an expense out of its own day was the second time this project has made it, so
+the rule belongs in a function the next query inherits rather than in prose that gets re-learned. The second: a free-text
+category that nobody normalises is ungroupable, which was the risk named when it was chosen.
+
+**Scope completed:** `dateColumnDays` in `common/zoned-time.ts` turns a window into whole display-timezone days for any
+`DATE` column, and both expense queries use it. The expense list had the same bug the day close had: a window ending on a
+day dropped that day's expenses, because it compared a `DATE` with an instant. Categories are normalised on write,
+lowercased with their spaces collapsed, so "Electricity", "electricity" and " electricity " are one category. The category
+is still the pharmacy's own words; only its shape is fixed.
+
+**Files changed:**
+
+- `src/common/zoned-time.ts`: `dateColumnDays`.
+- `src/reports/reports.service.ts`: the day close's expense window goes through it.
+- `src/expenses/expenses.service.ts`: the list's window goes through it, open-ended on either side.
+- `src/expenses/expenses.dto.ts`: the category normalised.
+- `test/unit/zoned-time.spec.ts`: two cases for the helper.
+- `test/unit/expenses.dto.spec.ts`: the normalised category.
+- `test/integration/expenses-module.spec.ts`: a window that must include its last day, and a category typed three ways.
+- `docs/data-model.md`: the category is stored normalised.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                            | Result                                                           |
+| ------------------------------------------------ | ---------------------------------------------------------------- |
+| A window becomes whole display-timezone days     | Cairo `2026-12-30` reads `2026-12-30T00:00Z` at both ends        |
+| A longer window keeps every day it touches       | Three days in, three days out                                    |
+| The expense list includes its last day           | Two expenses on the 1st and 2nd, a window to the 2nd, `count: 2` |
+| A category groups however it was typed           | `  Rent  ` and `rent` both read `rent`                           |
+| The day close still takes cash out of the drawer | Unchanged, and its suite passes                                  |
+| Checks green                                     | See below                                                        |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 39 suites, 423 tests passed |
+| `npm run test:integration` | 43 suites, 389 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Four source files, three test files, one document and this entry. No migration, no
+dependency, no route change.
+
+**Blockers / risks:**
+
+1. **Normalisation is a display decision.** The stored category is lowercase, so a pharmacy that writes its categories in
+   Arabic will see them unchanged, but one that wants title case in a report has to format on read.
+2. **Two spellings are still two categories.** "electricity" and "elec" are different rows; normalising the shape does not
+   merge meanings, and only a fixed list or a mapping would.
+3. **The helper is the guard, not a proof.** Any future `DATE` column must go through it, and nothing in the build stops
+   a query that does not.
+
+**Next task:** the profit reading, takings less discounts less expenses for a window, which is the number the owner of a
+pharmacy actually looks at.

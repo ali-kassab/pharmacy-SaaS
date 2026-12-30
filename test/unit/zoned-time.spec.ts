@@ -1,4 +1,10 @@
-import { addDays, localDateText, startOfDay, startOfNextDay } from '../../src/common/zoned-time';
+import {
+  addDays,
+  dateColumnDays,
+  localDateText,
+  startOfDay,
+  startOfNextDay,
+} from '../../src/common/zoned-time';
 
 /**
  * The display timezone in docs/data-model.md is Africa/Cairo. Egypt runs UTC+2 in winter and UTC+3
@@ -45,5 +51,29 @@ describe('zoned-time', () => {
 
   it('refuses to move text that is not a date', () => {
     expect(() => addDays('22-12-2026', 1)).toThrow(/Not a calendar date/);
+  });
+
+  describe('dateColumnDays', () => {
+    it('turns a window into whole display-timezone days', () => {
+      const days = dateColumnDays(
+        new Date('2026-12-29T22:00:00.000Z'),
+        new Date('2026-12-30T22:00:00.000Z'),
+        'Africa/Cairo',
+      );
+
+      expect(days.from.toISOString()).toBe('2026-12-30T00:00:00.000Z');
+      expect(days.until.toISOString()).toBe('2026-12-30T00:00:00.000Z');
+    });
+
+    it('covers every day a longer window touches', () => {
+      const days = dateColumnDays(
+        new Date('2026-11-30T22:00:00.000Z'),
+        new Date('2026-12-03T22:00:00.000Z'),
+        'Africa/Cairo',
+      );
+
+      expect(days.from.toISOString()).toBe('2026-12-01T00:00:00.000Z');
+      expect(days.until.toISOString()).toBe('2026-12-03T00:00:00.000Z');
+    });
   });
 });

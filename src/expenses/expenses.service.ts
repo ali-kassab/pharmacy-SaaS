@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE, asQuery, parseDateWindow, parseLimit } from '../common/date-window';
-import { localDateText } from '../common/zoned-time';
+import { dateColumnDays, localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCreateExpense } from './expenses.dto';
 
@@ -53,10 +53,7 @@ export class ExpensesService {
           ...(window.from === undefined && window.until === undefined
             ? {}
             : {
-                spentOn: {
-                  ...(window.from === undefined ? {} : { gte: window.from }),
-                  ...(window.until === undefined ? {} : { lt: window.until }),
-                },
+                spentOn: expenseDays(window.from, window.until),
               }),
         },
         orderBy: [{ spentOn: 'desc' }, { createdAt: 'desc' }],
@@ -169,4 +166,21 @@ export class ExpensesService {
       throw new NotFoundException('Branch not found');
     }
   }
+}
+
+/**
+ * The day bounds of an expense window, from whichever ends the caller gave.
+ *
+ * `spent_on` is a `DATE`, so an open-ended window still needs whole days on the side it has: a window that ends at an
+ * instant would otherwise drop the last day's expenses.
+ */
+function expenseDays(from: Date | undefined, until: Date | undefined): { gte?: Date; lte?: Date } {
+  const today = localDateText(new Date(), DISPLAY_TIME_ZONE);
+  const first = from ?? new Date(`${today}T00:00:00.000Z`);
+  const last = until ?? new Date(`${today}T00:00:00.000Z`);
+  const days = dateColumnDays(first, last, DISPLAY_TIME_ZONE);
+  return {
+    ...(from === undefined ? {} : { gte: days.from }),
+    ...(until === undefined ? {} : { lte: days.until }),
+  };
 }

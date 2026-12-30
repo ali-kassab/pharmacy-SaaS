@@ -1,7 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE, parseDateWindow } from '../common/date-window';
-import { addDays, localDateText, startOfDay, startOfNextDay } from '../common/zoned-time';
+import {
+  addDays,
+  dateColumnDays,
+  localDateText,
+  startOfDay,
+  startOfNextDay,
+} from '../common/zoned-time';
 import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCashCount } from './cash-count.dto';
@@ -960,15 +966,12 @@ export class ReportsService {
     // yesterday's money, even when the counter types it in this morning. The column is a DATE, so the window is turned
     // into whole display-timezone days first: comparing a DATE with an instant truncates the instant and shifts the
     // window by a day.
-    const spentFromDay = new Date(`${localDateText(from, DISPLAY_TIME_ZONE)}T00:00:00.000Z`);
-    const spentUntilDay = new Date(
-      `${localDateText(new Date(until.getTime() - 1), DISPLAY_TIME_ZONE)}T00:00:00.000Z`,
-    );
+    const spentDays = dateColumnDays(from, until, DISPLAY_TIME_ZONE);
     const expenses = await tx.expense.findMany({
       where: {
         tenantId,
         branchId,
-        spentOn: { gte: spentFromDay, lte: spentUntilDay },
+        spentOn: { gte: spentDays.from, lte: spentDays.until },
       },
       select: { method: true, amount: true },
     });
