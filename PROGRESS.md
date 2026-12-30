@@ -5514,3 +5514,64 @@ changed, two documents and this entry. One new route; the day close response gai
 
 **Next task:** the sale list behind `untendered`, so a day with a gap can be worked through sale by sale, or a count per
 shift.
+
+## Cycle 72: 30 December 2026, 11:14-11:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-071, the sales behind the day's untendered gap
+
+**Why this task.** The day close reports an `untendered` figure, which is the honest gap in a day's takings, and until
+now it was only a number. A pharmacist who sees a gap of fifty pounds has to find the sales themselves, which means
+reading the day sale by sale in another screen. The figure is only useful with the list behind it.
+
+**Scope completed:** the day close now carries `untenderedSales`, the day's completed sales that recorded no tender,
+oldest first, with the id, the time, the total and who took it, and `untenderedCount`, which is the true number even when
+the list is capped at fifty. A sale that recorded a tender is not in the list, and neither is a voided one.
+
+**Files changed:**
+
+- `src/reports/reports.service.ts`: the untendered sale read, the count, and the two new fields on the day close.
+- `test/unit/reports.service.spec.ts`: the list and the count in the day close case.
+- `test/integration/reports-day-close.spec.ts`: the list asserted on the day, and that a sale with tenders stays out of
+  it.
+- `docs/api-routes.md`: the day close says what it now returns.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                 | Result                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------- |
+| The gap's sales are listed            | One sale of `54.70`, with its id, time and who took it                 |
+| The count is the true number          | `untenderedCount: 1` while the list holds one                          |
+| A sale with tenders is not in the gap | After a split payment sale, the list still holds only the `54.70` sale |
+| A voided sale is not in the gap       | The voided sale never appears                                          |
+| The figure and the list agree         | `untendered: 54.70` and the list's one total of `54.70`                |
+| Checks green                          | See below                                                              |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 38 suites, 409 tests passed |
+| `npm run test:integration` | 42 suites, 377 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One source file, two test files, one document and this entry. No migration, no dependency,
+no route change; the day close response gains two fields.
+
+**Blockers / risks:**
+
+1. **The list is capped at fifty.** A day with more untendered sales than that is a day with a process problem, and the
+   count still says how many, but the extra rows are not reachable from here.
+2. **Nothing marks a sale as deliberately untendered.** A walk-in sale is indistinguishable from a till that forgot to
+   record the tender, so the gap reads as a mistake even when it is a choice.
+3. **The list is a reading, not a queue.** Nothing tracks a sale as looked at or corrected, so a gap worked through
+   twice looks the same both times.
+
+**Next task:** the day close is now whole for one branch: takings, tenders, refunds, the cash expected, the count and
+the gap. The natural next piece is marking a sale's tender after the fact, so a gap can be closed rather than only read,
+or a shift-level count for a pharmacy that changes tills mid-day.

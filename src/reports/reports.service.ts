@@ -6,12 +6,22 @@ import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCashCount } from './cash-count.dto';
 
+/** A day with more untendered sales than this is a day to fix, not a list to read: the count still says how many. */
+const UNTENDERED_LIST_LIMIT = 50;
+
 export interface DailyReportView {
   day: string;
   count: number;
   gross: string;
   discounts: string;
   net: string;
+}
+
+export interface UntenderedSaleView {
+  id: string;
+  createdAt: Date;
+  total: string;
+  createdBy: string | null;
 }
 
 export interface CashCountView {
@@ -54,6 +64,12 @@ export interface DayCloseView {
   untendered: string;
   /** True now that the tenders and the returns exist: the drawer can be checked against `cashExpected`. */
   cashReconciled: boolean;
+  /**
+   * The day's sales that recorded no tender, newest last and capped, so a gap can be worked through sale by sale.
+   * `untenderedCount` is how many there are, which may be more than the list holds.
+   */
+  untenderedSales: UntenderedSaleView[];
+  untenderedCount: number;
   /** The latest count of that day's drawer, if anyone counted it. */
   cashCount: CashCountView | null;
   /** The same limit in words, so it travels with the response rather than with whoever read the code. */
@@ -717,6 +733,28 @@ export class ReportsService {
       const zero = new Prisma.Decimal(0);
       const net = sales._sum.total ?? zero;
 
+      const untendered = await tx.sale.findMany({
+        where: {
+          tenantId,
+          branchId,
+          status: 'COMPLETED',
+          createdAt: { gte: from, lt: until },
+          payments: { none: {} },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: UNTENDERED_LIST_LIMIT,
+        select: { id: true, createdAt: true, total: true, createdBy: true },
+      });
+      const untenderedCount = await tx.sale.count({
+        where: {
+          tenantId,
+          branchId,
+          status: 'COMPLETED',
+          createdAt: { gte: from, lt: until },
+          payments: { none: {} },
+        },
+      });
+
       const counted = await tx.cashCount.findFirst({
         where: { tenantId, branchId, day: new Date(`${day}T00:00:00.000Z`) },
         orderBy: { createdAt: 'desc' },
@@ -763,6 +801,13 @@ export class ReportsService {
         untendered: Prisma.Decimal.max(net.minus(drawer.takenTotal), new Prisma.Decimal(0)).toFixed(
           2,
         ),
+        untenderedSales: untendered.map((row) => ({
+          id: row.id,
+          createdAt: row.createdAt,
+          total: row.total.toFixed(2),
+          createdBy: row.createdBy,
+        })),
+        untenderedCount,
         cashReconciled: true,
         cashCount: counted === null ? null : this.toCashCountView(counted),
         note: 'Cash expected is cash taken less cash refunded. Card and store credit never touch the drawer. Sales that recorded no tender are counted in untendered and cannot be checked.',

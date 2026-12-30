@@ -142,6 +142,10 @@ describe('branch day close (integration)', () => {
     // neither sale sent a tender, so the day knows what it took and not how: reported, not assumed paid
     expect(close.taken).toEqual({ cash: '0.00', card: '0.00', total: '0.00' });
     expect(close.untendered).toBe('54.70');
+    // and the sales behind that figure, so the gap can be worked through one by one
+    expect(close.untenderedCount).toBe(1);
+    expect(close.untenderedSales).toHaveLength(1);
+    expect(close.untenderedSales[0]).toMatchObject({ total: '54.70' });
     expect(close.note).toContain('Cash expected is cash taken less cash refunded');
     expect(close.day).toBe(today);
     expect(close.stockMovementCount).toBe(4);
@@ -184,6 +188,9 @@ describe('branch day close (integration)', () => {
     });
     expect(close.cashExpected).toBe('40.00');
     expect(close.untendered).toBe('54.70');
+    // the sale with tenders is not in the gap, and neither is the voided one
+    expect(close.untenderedCount).toBe(1);
+    expect(close.untenderedSales.map((row: { total: string }) => row.total)).toEqual(['54.70']);
     expect(close.cashReconciled).toBe(true);
   });
 

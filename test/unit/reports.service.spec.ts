@@ -526,6 +526,15 @@ describe('ReportsService', () => {
       return baseTx({
         branch: { findFirst: jest.fn().mockResolvedValue({ id: BRANCH, name: 'Main' }) },
         sale: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'sale-untendered',
+              createdAt: new Date('2026-12-25T09:00:00Z'),
+              total: new Prisma.Decimal('54.70'),
+              createdBy: 'user-1',
+            },
+          ]),
+          count: jest.fn().mockResolvedValue(1),
           aggregate: jest.fn().mockResolvedValue({
             _count: { _all: 3 },
             _sum: {
@@ -601,8 +610,17 @@ describe('ReportsService', () => {
         refunded: { cash: '20.00', card: '0.00', storeCredit: '12.00', total: '32.00' },
         cashExpected: '180.00',
         untendered: '0.00',
+        untenderedCount: 1,
         cashReconciled: true,
       });
+      expect(close.untenderedSales).toEqual([
+        {
+          id: 'sale-untendered',
+          createdAt: new Date('2026-12-25T09:00:00Z'),
+          total: '54.70',
+          createdBy: 'user-1',
+        },
+      ]);
       expect(close.firstSaleAt).toEqual(new Date('2026-12-25T07:00:00Z'));
     });
 
