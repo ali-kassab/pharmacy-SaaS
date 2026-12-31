@@ -36,7 +36,11 @@ export function parseCreateStockTake(input: unknown): CreateStockTakeInput {
   const body = asRecord(input);
   const problems: string[] = [];
   const lines: StockTakeLineInput[] = [];
-  const seen = new Set<string>();
+  // A product is counted once in a count: either as a whole shelf or by its batches, never both, because the whole
+  // shelf already contains the batches and counting both would apply the same stock twice. Two different batches of
+  // one product are separate lines, and the same batch twice is refused for the same reason.
+  const countedAsWhole = new Set<string>();
+  const batchesByProduct = new Map<string, Set<string>>();
 
   if (!Array.isArray(body.lines)) {
     problems.push('lines is required and must be an array');
@@ -62,11 +66,6 @@ export function parseCreateStockTake(input: unknown): CreateStockTakeInput {
         problems.push(`${label}.productId must be a UUID`);
         return;
       }
-      if (seen.has(productId)) {
-        problems.push(`${label}.productId repeats a product already counted`);
-        return;
-      }
-      seen.add(productId);
 
       let batchId: string | undefined;
       if (line.batchId !== undefined && line.batchId !== null && line.batchId !== '') {
@@ -76,6 +75,37 @@ export function parseCreateStockTake(input: unknown): CreateStockTakeInput {
           return;
         }
         batchId = text;
+      }
+
+      const batches = batchesByProduct.get(productId);
+      if (batchId === undefined) {
+        if (countedAsWhole.has(productId)) {
+          problems.push(`${label}.productId repeats a product already counted`);
+          return;
+        }
+        if (batches !== undefined) {
+          problems.push(
+            `${label}.productId counts a product whose batches are already counted; count the product or its batches, never both`,
+          );
+          return;
+        }
+        countedAsWhole.add(productId);
+      } else {
+        if (countedAsWhole.has(productId)) {
+          problems.push(
+            `${label}.batchId counts a batch of a product already counted as a whole; count the product or its batches, never both`,
+          );
+          return;
+        }
+        if (batches !== undefined && batches.has(batchId)) {
+          problems.push(`${label}.batchId repeats a batch already counted`);
+          return;
+        }
+        if (batches === undefined) {
+          batchesByProduct.set(productId, new Set([batchId]));
+        } else {
+          batches.add(batchId);
+        }
       }
 
       const countedQuantity =

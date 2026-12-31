@@ -213,6 +213,125 @@ describe('stock takes module (integration)', () => {
     expect(movement!.quantityDelta.toFixed(3)).toBe('-2.000');
   });
 
+  it('counts two batches of one product in one count', async () => {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Two batches ${suffix}`,
+        unit: 'box',
+        sellPrice: '10.0000',
+      },
+    });
+
+    for (const batchNumber of ['EARLY', 'LATE']) {
+      const received = await post(`/branches/${branchA}/stock/receive`).send({
+        productId: product.id,
+        quantity: '5.000',
+        batchNumber,
+        expiryDate: batchNumber === 'EARLY' ? '2029-02-28' : '2029-09-30',
+      });
+      expect(received.status).toBe(201);
+    }
+
+    const batches = await owner.stockBatch.findMany({
+      where: { tenantId: tenantA, branchId: branchA, productId: product.id },
+      orderBy: { batchNumber: 'asc' },
+    });
+    expect(batches.map((batch) => batch.batchNumber)).toEqual(['EARLY', 'LATE']);
+
+    const take = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [
+        { productId: product.id, batchId: batches[0].id, countedQuantity: '4.000' },
+        { productId: product.id, batchId: batches[1].id, countedQuantity: '2.000' },
+      ],
+    });
+
+    expect(take.status).toBe(201);
+    expect(take.body.data.lineCount).toBe(2);
+    expect(take.body.data.netDifference).toBe('-4.000');
+    expect(
+      take.body.data.lines.map((line: { batchNumber: string; difference: string }) => [
+        line.batchNumber,
+        line.difference,
+      ]),
+    ).toEqual([
+      ['EARLY', '-1.000'],
+      ['LATE', '-3.000'],
+    ]);
+
+    const after = await owner.stockBatch.findMany({
+      where: { productId: product.id },
+      orderBy: { batchNumber: 'asc' },
+    });
+    expect(after.map((batch) => batch.quantity.toFixed(3))).toEqual(['4.000', '2.000']);
+
+    // ten on the shelf, four missing across the two batches
+    expect(await shelf(product.id)).toBe('6.000');
+
+    const movements = await owner.stockMovement.findMany({
+      where: { productId: product.id, referenceType: 'stock_take' },
+    });
+    const byBatch = new Map(
+      movements.map((row) => [row.batchId, row.quantityDelta.toFixed(3)] as const),
+    );
+    expect(byBatch.get(batches[0].id)).toBe('-1.000');
+    expect(byBatch.get(batches[1].id)).toBe('-3.000');
+  });
+
+  it('refuses a count that mixes the shelf with a batch, and one that counts a batch twice', async () => {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Mixed count ${suffix}`,
+        unit: 'box',
+        sellPrice: '7.0000',
+      },
+    });
+    const received = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: product.id,
+      quantity: '6.000',
+      batchNumber: 'MIX',
+      expiryDate: '2029-03-31',
+    });
+    expect(received.status).toBe(201);
+
+    const batch = await owner.stockBatch.findUnique({
+      where: {
+        branchId_productId_batchNumber: {
+          branchId: branchA,
+          productId: product.id,
+          batchNumber: 'MIX',
+        },
+      },
+    });
+
+    const before = await owner.stockTake.count({ where: { tenantId: tenantA } });
+
+    const mixed = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [
+        { productId: product.id, countedQuantity: '6.000' },
+        { productId: product.id, batchId: batch!.id, countedQuantity: '4.000' },
+      ],
+    });
+    expect(mixed.status).toBe(400);
+    expect(mixed.body.message).toContain(
+      'lines[1].batchId counts a batch of a product already counted as a whole; count the product or its batches, never both',
+    );
+
+    const twice = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [
+        { productId: product.id, batchId: batch!.id, countedQuantity: '4.000' },
+        { productId: product.id, batchId: batch!.id, countedQuantity: '3.000' },
+      ],
+    });
+    expect(twice.status).toBe(400);
+    expect(twice.body.message).toContain('lines[1].batchId repeats a batch already counted');
+
+    // a refused count writes nothing: no take, no movement, the shelf as it was
+    expect(await owner.stockTake.count({ where: { tenantId: tenantA } })).toBe(before);
+    expect(await shelf(product.id)).toBe('6.000');
+  });
+
   it('refuses a batch that is not this product at this branch', async () => {
     const product = await owner.product.create({
       data: {

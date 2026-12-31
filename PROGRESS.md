@@ -6117,3 +6117,79 @@ No dependency, no new route; the count body gains an optional batch per line.
 
 **Next task:** refuse a stocktake that counts a product and one of its batches at once, which is the double-count the
 batch path opened.
+
+## Cycle 81: 31 December 2026, 05:15-05:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-080, a count keys on the product or the batch, so two batches can be counted and a double count is
+refused
+
+**Why this task.** Cycle 80 named a risk that a count could mix a whole-product line with a batch line. Reading the
+validator again for this cycle, that case was already refused: the count allowed one line per product, whatever the line
+named. The same rule made a batch count nearly useless, because a product with two batches could not be counted in one
+count at all. So the rule is now keyed on what the line counts: a product once as a whole, or each of its batches once,
+and never both for the same product.
+
+**Scope completed:** the validator tracks, per product, whether the whole shelf was counted and which batches were
+counted. A second whole-shelf line for the same product is refused as before. A batch line for a product already counted
+as a whole is refused, and a whole-shelf line for a product whose batches are already counted is refused, each with a
+message that names the line and the rule. The same batch named twice is refused. Two different batches of one product are
+accepted as separate lines, and the existing batch path applies each difference to its own batch and moves the shelf total
+by that difference. A refused count writes nothing, because the validator runs before the transaction opens.
+
+**Files changed:**
+
+- `src/stock/stock-takes.dto.ts`: the per-product tracking of a whole count and of counted batches, and the three
+  refusals.
+- `test/unit/stock-takes.dto.spec.ts`: the mixed count refused in either order, several batches accepted, the same batch
+  twice refused.
+- `test/integration/stock-takes-module.spec.ts`: two batches of one product counted end to end, and a refused count
+  leaving no take, no movement and the shelf untouched.
+- `docs/data-model.md`: the stocktake row says one line per product or per batch, and that a mixed count is refused.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                     | Result                                                                  |
+| ----------------------------------------- | ----------------------------------------------------------------------- |
+| Two batches of one product in one count   | `EARLY` `5.000` to `4.000` and `LATE` `5.000` to `2.000`, both accepted |
+| Each batch row is corrected               | The two batches read `4.000` and `2.000`                                |
+| The shelf follows both                    | Ten on the shelf becomes `6.000`                                        |
+| Each movement carries its own batch       | `-1.000` on `EARLY` and `-3.000` on `LATE`                              |
+| A whole line plus a batch line is refused | `400`, `count the product or its batches, never both`                   |
+| The same batch twice is refused           | `400`, `repeats a batch already counted`                                |
+| A refused count writes nothing            | No take, no movement, the shelf still `6.000`                           |
+| A repeated whole-shelf line still refused | The earlier case passes unchanged                                       |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 40 suites, 434 tests passed |
+| `npm run test:integration` | 45 suites, 401 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One validator, two test files, one document and this entry. No schema change, no migration,
+no route change, no new field on a response.
+
+**Blockers / risks:**
+
+1. **Correction to cycle 80.** Risk 1 there was wrong. A mixed count was already refused, by a message that named a
+   repeated product rather than the mix, and what that rule actually blocked was counting two batches of one product.
+   The cycle 80 entry is left as written because the log is a record, and corrected here.
+2. **The shelf can go negative on a batch count.** No database check constrains `stock_item.quantity`, so a batch count
+   whose difference is larger than the shelf total leaves the shelf below zero and nothing refuses it. That needs an
+   inconsistent book to reach, because a batch and a shelf row are written together on receipt, but a count is exactly
+   the moment inconsistent books are found.
+3. **A count of several batches with no shelf row** creates the shelf at the first batch's counted quantity and then
+   moves it by each later difference, rather than at the sum of what the batches hold. Receiving always writes a shelf
+   row, so this is the same inconsistent state as risk 2.
+4. **Unbatched stock stays invisible to a batch count**, unchanged from cycle 80: a product received without a batch
+   number has no batch row, so only a whole-product count can correct it.
+
+**Next task:** refuse a batch count that would take the shelf total below zero, with a message naming the batch and the
+shelf, and add the database check that makes the negative row impossible.

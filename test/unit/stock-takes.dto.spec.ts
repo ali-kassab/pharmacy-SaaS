@@ -3,6 +3,8 @@ import { parseCreateStockTake } from '../../src/stock/stock-takes.dto';
 
 const PRODUCT = '11111111-1111-7111-8111-111111111111';
 const OTHER = '22222222-2222-7222-8222-222222222222';
+const BATCH_ONE = '33333333-3333-7333-8333-333333333333';
+const BATCH_TWO = '44444444-4444-7444-8444-444444444444';
 
 function messagesOf(fn: () => unknown): string[] {
   try {
@@ -66,6 +68,61 @@ describe('parseCreateStockTake', () => {
         }),
       ),
     ).toContain('day must be a calendar date like 2026-12-30');
+  });
+
+  it('refuses a product counted as a whole and by one of its batches, in either order', () => {
+    expect(
+      messagesOf(() =>
+        parseCreateStockTake({
+          lines: [
+            { productId: PRODUCT, countedQuantity: '10' },
+            { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '2' },
+          ],
+        }),
+      ),
+    ).toContain(
+      'lines[1].batchId counts a batch of a product already counted as a whole; count the product or its batches, never both',
+    );
+
+    expect(
+      messagesOf(() =>
+        parseCreateStockTake({
+          lines: [
+            { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '2' },
+            { productId: PRODUCT, countedQuantity: '10' },
+          ],
+        }),
+      ),
+    ).toContain(
+      'lines[1].productId counts a product whose batches are already counted; count the product or its batches, never both',
+    );
+  });
+
+  it('counts several batches of one product as separate lines, and refuses the same batch twice', () => {
+    const parsed = parseCreateStockTake({
+      lines: [
+        { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '2' },
+        { productId: PRODUCT, batchId: BATCH_TWO, countedQuantity: '3' },
+        { productId: OTHER, countedQuantity: '4' },
+      ],
+    });
+
+    expect(parsed.lines).toEqual([
+      { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '2' },
+      { productId: PRODUCT, batchId: BATCH_TWO, countedQuantity: '3' },
+      { productId: OTHER, countedQuantity: '4' },
+    ]);
+
+    expect(
+      messagesOf(() =>
+        parseCreateStockTake({
+          lines: [
+            { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '2' },
+            { productId: PRODUCT, batchId: BATCH_ONE, countedQuantity: '3' },
+          ],
+        }),
+      ),
+    ).toContain('lines[1].batchId repeats a batch already counted');
   });
 
   it('keeps the batch a line names, and refuses one that is not a UUID', () => {
