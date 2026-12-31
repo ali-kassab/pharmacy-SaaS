@@ -1,0 +1,52 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { TenantContext, isUuid } from '../tenant/tenant-context';
+import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
+import { StaffService, StaffView } from './staff.service';
+
+/** Who works at one branch of the pharmacy the request is scoped to. */
+@Controller('branches/:branchId/staff')
+@UseGuards(TenantContextGuard)
+export class StaffController {
+  constructor(private readonly staff: StaffService) {}
+
+  private context(request: RequestWithTenantContext): TenantContext {
+    const context = request.tenantContext;
+    if (!context) {
+      throw new Error('Tenant context missing after the guard');
+    }
+    return context;
+  }
+
+  @Get()
+  async list(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+  ): Promise<{ data: StaffView[] }> {
+    if (!isUuid(branchId)) {
+      throw new BadRequestException(['branchId must be a UUID']);
+    }
+    return { data: await this.staff.list(this.context(request).tenantId, branchId) };
+  }
+
+  /** Puts a member of the pharmacy on this branch. Assigning the same person again changes nothing. */
+  @Post()
+  async assign(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Body() body: unknown,
+  ): Promise<{ data: StaffView }> {
+    if (!isUuid(branchId)) {
+      throw new BadRequestException(['branchId must be a UUID']);
+    }
+    return { data: await this.staff.assign(this.context(request), branchId, body) };
+  }
+}

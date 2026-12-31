@@ -72,6 +72,26 @@ the amount. A sale can be split across both. When the counter says how it was pa
 exactly, and a sale that took more or less than it rang up is refused rather than recorded. A sale that does not say
 how it was paid records no tender, which is what every sale made before this table existed looks like.
 
+## 4. How a person is placed at a branch
+
+**Decision:** a membership is the person's place in the pharmacy and a branch assignment is the branch they work at, so
+one member can work at two branches without a second membership, and the roles they hold belong to the membership
+rather than to the branch.
+
+**Why:** a pharmacist who covers two branches is one employee with one set of roles, not two people. Putting roles on
+the branch assignment would mean the same person holds different roles at different branches, with no single answer to
+what this person is in this pharmacy, and the audit trail would name two employees where there is one.
+
+**An invited member can be assigned before they accept.** Nothing in the specification makes an assignment wait for
+activation, and a pharmacy setting up its staff wants the branches recorded while the invitation is out. The listing
+carries the membership status, so an invited member on a branch reads as invited rather than as working there.
+
+**What it does not do:** it enforces no permission. Section 4 of the specification leaves authentication and
+authorization to the owner, so this records who works where and which roles they hold, and a later security
+implementation reads it.
+
+**Where:** `membership_branch`, the staff routes at a branch, and the audit entry each new assignment writes.
+
 ## What is not decided here
 
 The owner's staged decisions D2 (offline invoice numbering), D3 (the medicine catalogue source) and D4 (subscription

@@ -6331,3 +6331,78 @@ schema change, no migration, no write path.
 
 **Next task:** the employees and permissions module, which main named as the next module: a staff model with roles, and
 the permission checks the existing routes already assume.
+
+## Cycle 84: 31 December 2026, 14:15-14:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-083, who works at a branch, and the roles they hold
+
+**Why this task.** Main named employees and permissions as the next module once inventory closed. The data model has
+carried `role`, `permission`, `membership_role` and `membership_branch` since the first migration, because section 4
+asks for them to be designed before authentication arrives, but no route ever read or wrote them: a pharmacy could not
+say who works at a branch. This is the first slice, the assignment itself.
+
+**Scope completed:** `POST /branches/:branchId/staff` puts a member of the pharmacy on a branch and
+`GET /branches/:branchId/staff` lists who works there, with name, email, membership status and the roles they hold in
+the pharmacy. Assigning the same person to the same branch twice is the same fact written twice, so it changes nothing
+and writes no second audit row. A user who is not a member of this pharmacy is refused with `404`, and a user of another
+pharmacy is refused the same way, because a different answer would confirm that the id belongs to somebody else. Each
+new assignment writes an audit entry with the actor, the branch and the member.
+
+The shape follows decision 4 in `DECISIONS.md`: the membership is the person's place in the pharmacy and the assignment
+is the branch they stand at, so one member can work at two branches, and roles belong to the membership rather than to
+the branch. An invited member can be assigned, and the listing says the membership is still invited.
+
+**Files changed:**
+
+- `src/staff/staff.dto.ts`: the assignment body, one member id.
+- `src/staff/staff.service.ts`: the listing, the assignment, the idempotence and the audit entry.
+- `src/staff/staff.controller.ts`: the two routes behind the tenant guard.
+- `src/staff/staff.module.ts`, `src/app.module.ts`: the module and its wiring, including the audit module the service
+  needs.
+- `test/unit/staff.dto.spec.ts`: the body, trimmed, and refused when it is not a member id.
+- `test/integration/staff-module.spec.ts`: assignment, repeat, two branches, an invited member, roles, a stranger, a
+  foreign member, a foreign branch.
+- `docs/api-routes.md`, `DECISIONS.md`, `PROGRESS.md`: the routes, decision 4 and this entry.
+
+**Acceptance evidence:**
+
+| Check                             | Result                                                  |
+| --------------------------------- | ------------------------------------------------------- |
+| A member is assigned and listed   | `201`, then one row with the member, `ACTIVE`, no roles |
+| Assigning again changes nothing   | Still one row, and one `staff.assign` audit entry       |
+| One member, two branches          | Both branches list the same member                      |
+| An invited member can be assigned | `201`, listed with `INVITED` and sorted by name         |
+| Roles come from the membership    | A member given a role lists it by name                  |
+| A stranger is refused             | `404`, `is not a member of this pharmacy`               |
+| A member of another pharmacy      | `404`, the same answer                                  |
+| A branch of another pharmacy      | `404`, and an unknown branch `404`                      |
+| A body that is not a member id    | `400`, `userId must be a UUID`                          |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 41 suites, 439 tests passed |
+| `npm run test:integration` | 47 suites, 414 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One new module with two routes, one decision, two test files and the route document. No
+schema change, no migration, no change to an existing route.
+
+**Blockers / risks:**
+
+1. **An assignment cannot be ended yet.** There is no route to take a person off a branch. That is the next task, and
+   it has to decide between closing the assignment with a date and deleting the link, which is a record question rather
+   than a code question.
+2. **Roles can be read but not given.** The listing shows the roles a member holds, and nothing in this API creates a
+   role or grants one. Until it does, a role is a row written by hand, which is honest but not presentable.
+3. **Nothing enforces a permission, deliberately.** Section 4 leaves authentication and authorization to the owner, so
+   every route still trusts the development user header. The staff model is the data that enforcement will read.
+
+**Next task:** ending a branch assignment, so a person who leaves a branch stops appearing in its staff list without the
+record disappearing.

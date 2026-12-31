@@ -22,6 +22,13 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 | POST   | `/branches`     | name, code        | The branch, `201`       |
 | PATCH  | `/branches/:id` | any of name, code | The branch              |
 
+## Staff, at one branch
+
+| Method | Path                        | Takes  | Returns                                                    |
+| ------ | --------------------------- | ------ | ---------------------------------------------------------- |
+| GET    | `/branches/:branchId/staff` | none   | Who works there, with membership status and roles, `200`   |
+| POST   | `/branches/:branchId/staff` | userId | The member on that branch, `201`; a repeat changes nothing |
+
 ## Products and price quotes
 
 | Method | Path                 | Takes                             | Returns                            |

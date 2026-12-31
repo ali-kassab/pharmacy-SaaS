@@ -13,6 +13,7 @@ import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module';
 import { ReportsModule } from './reports/reports.module';
 import { SalesModule } from './sales/sales.module';
 import { ExpensesModule } from './expenses/expenses.module';
+import { StaffModule } from './staff/staff.module';
 import { StockModule } from './stock/stock.module';
 import { SupplierPaymentsModule } from './supplier-payments/supplier-payments.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
@@ -45,6 +46,7 @@ import { PrismaModule } from './prisma/prisma.module';
     PurchaseCreditNotesModule,
     PriceQuotesModule,
     StockModule,
+    StaffModule,
     SalesModule,
     ExpensesModule,
     ReportsModule,
