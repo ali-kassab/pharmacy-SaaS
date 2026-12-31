@@ -4,7 +4,12 @@ import { DISPLAY_TIME_ZONE } from '../common/date-window';
 import { localDateText } from '../common/zoned-time';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseBatchesQuery } from './batches-query.dto';
-import { parseLedgerQuery, parseLowStockQuery, parseMovementsQuery } from './stock-query.dto';
+import {
+  parseLedgerQuery,
+  parseLowStockQuery,
+  parseMovementsQuery,
+  parseReconciliationQuery,
+} from './stock-query.dto';
 import { parseAdjustStock, parseReceiveStock, parseTransferStock } from './stock.dto';
 
 export interface BatchView {
@@ -70,6 +75,29 @@ export interface StockView {
   unit: string;
   quantity: string;
   updatedAt: Date;
+}
+
+export interface StockReconciliationRowView {
+  productId: string;
+  productName: string;
+  unit: string;
+  /** What the shelf row says. A product with batches and no shelf row reads as zero. */
+  shelfQuantity: string;
+  /** What the batches at this branch add up to. */
+  batchQuantity: string;
+  /** Shelf less batches: positive is stock the batches cannot explain, negative is a batch the shelf does not hold. */
+  difference: string;
+  batchCount: number;
+}
+
+export interface StockReconciliationView {
+  branchId: string;
+  /** How many products the branch has a shelf row or a batch for. */
+  productsChecked: number;
+  /** How many of them disagree, before the page is cut. */
+  mismatchCount: number;
+  truncated: boolean;
+  rows: StockReconciliationRowView[];
 }
 
 /**
@@ -440,6 +468,99 @@ export class StockService {
         unit: product.unit,
         quantity: updatedSource.quantity.toFixed(3),
         updatedAt: updatedSource.updatedAt,
+      };
+    });
+  }
+
+  /**
+   * Where the shelf and its batches disagree, at one branch.
+   *
+   * A shelf row is the total and its batch rows are the boxes the total is made of, so the two should add up. Receipts
+   * write both and a count corrects one of them, so a disagreement means something wrote one side without the other.
+   * This reading is how that becomes visible to a pharmacist, before it reaches a counter as the refusal a batch count
+   * now gives. A product held without a batch number shows here too, as shelf stock the batches cannot explain.
+   */
+  async reconciliation(
+    tenantId: string,
+    branchId: string,
+    query: unknown,
+  ): Promise<StockReconciliationView> {
+    const { limit } = parseReconciliationQuery(query);
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      await this.assertBranch(tx, tenantId, branchId);
+
+      const items = await tx.stockItem.findMany({
+        where: { tenantId, branchId },
+        select: {
+          quantity: true,
+          product: { select: { id: true, name: true, unit: true } },
+        },
+      });
+
+      const batchTotals = await tx.stockBatch.groupBy({
+        by: ['productId'],
+        where: { tenantId, branchId },
+        _sum: { quantity: true },
+        _count: { _all: true },
+      });
+
+      const itemByProduct = new Map(items.map((item) => [item.product.id, item]));
+      const batchByProduct = new Map(batchTotals.map((total) => [total.productId, total]));
+
+      // A product can have batches and no shelf row, which is already a disagreement: it is read as a shelf of zero
+      // rather than left out, because leaving it out would hide stock the batches say is there.
+      const batchOnly = batchTotals
+        .map((total) => total.productId)
+        .filter((productId) => !itemByProduct.has(productId));
+      const batchProducts = batchOnly.length
+        ? await tx.product.findMany({
+            where: { tenantId, id: { in: batchOnly } },
+            select: { id: true, name: true, unit: true },
+          })
+        : [];
+
+      const productById = new Map(
+        [...items.map((item) => item.product), ...batchProducts].map((product) => [
+          product.id,
+          product,
+        ]),
+      );
+
+      const rows: StockReconciliationRowView[] = [];
+      for (const [productId, product] of productById) {
+        const shelf = itemByProduct.get(productId)?.quantity ?? new Prisma.Decimal(0);
+        const batches = batchByProduct.get(productId);
+        const batchQuantity = batches?._sum.quantity ?? new Prisma.Decimal(0);
+        const difference = shelf.minus(batchQuantity);
+        if (difference.isZero()) {
+          continue;
+        }
+        rows.push({
+          productId,
+          productName: product.name,
+          unit: product.unit,
+          shelfQuantity: shelf.toFixed(3),
+          batchQuantity: batchQuantity.toFixed(3),
+          difference: difference.toFixed(3),
+          batchCount: batches?._count._all ?? 0,
+        });
+      }
+
+      // The biggest disagreement first, then by name, so the same shelf reads in the same order every time.
+      rows.sort((left, right) => {
+        const bySize = new Prisma.Decimal(right.difference)
+          .absoluteValue()
+          .comparedTo(new Prisma.Decimal(left.difference).absoluteValue());
+        return bySize !== 0 ? bySize : left.productName.localeCompare(right.productName);
+      });
+
+      return {
+        branchId,
+        productsChecked: productById.size,
+        mismatchCount: rows.length,
+        truncated: rows.length > limit,
+        rows: rows.slice(0, limit),
       };
     });
   }

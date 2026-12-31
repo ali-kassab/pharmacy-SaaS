@@ -17,6 +17,7 @@ import {
   LowStockView,
   MovementView,
   StockLedgerView,
+  StockReconciliationView,
   StockService,
   StockView,
 } from './stock.service';
@@ -84,6 +85,18 @@ export class StockController {
     @Query() query: Record<string, unknown>,
   ): Promise<{ data: StockLedgerView }> {
     return { data: await this.stock.ledger(this.context(request).tenantId, branchId, query) };
+  }
+
+  /** Where the shelf and its batches disagree at this branch: the reading a pharmacist works from before counting. */
+  @Get('reconciliation')
+  async reconciliation(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: StockReconciliationView }> {
+    return {
+      data: await this.stock.reconciliation(this.context(request).tenantId, branchId, query),
+    };
   }
 
   @Post('receive')

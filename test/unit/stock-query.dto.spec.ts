@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseMovementsQuery } from '../../src/stock/stock-query.dto';
+import { parseMovementsQuery, parseReconciliationQuery } from '../../src/stock/stock-query.dto';
 
 const PRODUCT = '11111111-1111-7111-8111-111111111111';
 
@@ -45,5 +45,18 @@ describe('parseMovementsQuery', () => {
     expect(
       messagesOf(() => parseMovementsQuery({ from: '2026-12-23', to: '2026-12-22' })),
     ).toContain('from must not be later than to');
+  });
+});
+
+describe('parseReconciliationQuery', () => {
+  it('defaults to a hundred rows', () => {
+    expect(parseReconciliationQuery({})).toEqual({ limit: 100 });
+  });
+
+  it('reads a page size and refuses one outside the range', () => {
+    expect(parseReconciliationQuery({ limit: '500' }).limit).toBe(500);
+    expect(messagesOf(() => parseReconciliationQuery({ limit: '0' }))).toContain(
+      'limit must be a whole number between 1 and 500',
+    );
   });
 });

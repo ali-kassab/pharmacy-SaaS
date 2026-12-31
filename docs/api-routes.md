@@ -66,18 +66,19 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## Stock, at one branch
 
-| Method | Path                                  | Takes                                                 | Returns                                                                         |
-| ------ | ------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
-| GET    | `/branches/:branchId/stock`           | none                                                  | Quantity per product                                                            |
-| GET    | `/branches/:branchId/stock/batches`   | product, expiry filters                               | Batches with expiry                                                             |
-| GET    | `/branches/:branchId/stock/movements` | product, window, limit                                | Movements, newest first                                                         |
-| GET    | `/branches/:branchId/stock/low`       | threshold (required), limit                           | Products at or below the threshold, lowest first                                |
-| GET    | `/branches/:branchId/stock/ledger`    | product (required), window                            | One product's movements with the quantity after each                            |
-| POST   | `/branches/:branchId/stock/receive`   | product, quantity, optional batch                     | The stock line, `201`; an expired batch is refused                              |
-| POST   | `/branches/:branchId/stock/transfer`  | product, quantity, to branch                          | The stock line, `200`                                                           |
-| POST   | `/branches/:branchId/stock/adjust`    | product, quantity, reason                             | The stock line, `200`                                                           |
-| POST   | `/branches/:branchId/stock/takes`     | lines of product, optional batch and counted quantity | The count, `201`: what the books said, what was counted, the difference applied |
-| GET    | `/branches/:branchId/stock/takes/:id` | UUID                                                  | One stocktake with its lines                                                    |
+| Method | Path                                       | Takes                                                 | Returns                                                                         |
+| ------ | ------------------------------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| GET    | `/branches/:branchId/stock`                | none                                                  | Quantity per product                                                            |
+| GET    | `/branches/:branchId/stock/batches`        | product, expiry filters                               | Batches with expiry                                                             |
+| GET    | `/branches/:branchId/stock/movements`      | product, window, limit                                | Movements, newest first                                                         |
+| GET    | `/branches/:branchId/stock/low`            | threshold (required), limit                           | Products at or below the threshold, lowest first                                |
+| GET    | `/branches/:branchId/stock/ledger`         | product (required), window                            | One product's movements with the quantity after each                            |
+| POST   | `/branches/:branchId/stock/receive`        | product, quantity, optional batch                     | The stock line, `201`; an expired batch is refused                              |
+| POST   | `/branches/:branchId/stock/transfer`       | product, quantity, to branch                          | The stock line, `200`                                                           |
+| POST   | `/branches/:branchId/stock/adjust`         | product, quantity, reason                             | The stock line, `200`                                                           |
+| POST   | `/branches/:branchId/stock/takes`          | lines of product, optional batch and counted quantity | The count, `201`: what the books said, what was counted, the difference applied |
+| GET    | `/branches/:branchId/stock/takes/:id`      | UUID                                                  | One stocktake with its lines                                                    |
+| GET    | `/branches/:branchId/stock/reconciliation` | limit                                                 | Where the shelf and its batches disagree, biggest first, `200`                  |
 
 ## Expenses, at one branch
 

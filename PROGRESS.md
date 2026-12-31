@@ -6260,3 +6260,74 @@ entry. No schema change beyond the two checks, no route change, no response chan
 
 **Next task:** an inventory reconciliation report, a branch's shelf against the sum of its batches, so the disagreement
 this cycle refuses at the counter becomes something a pharmacist can see and fix by counting.
+
+## Cycle 83: 31 December 2026, 11:15-11:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-082, the shelf against its batches, so a disagreement is something a pharmacist can see
+
+**Why this task.** Cycles 79 to 82 made a count correct the shelf and the batches, and cycle 82 made a count refuse the
+disagreement it cannot resolve. All of that work only meets the disagreement at the counter. A shelf row is the total and
+its batch rows are the boxes the total is made of, so the two should add up, and the person who can fix a disagreement is
+the one holding the shelf, not the one reading a refusal. This reading lists the disagreements.
+
+**Scope completed:** `GET /branches/:branchId/stock/reconciliation` returns, for one branch, every product whose shelf
+row and batch rows disagree, with the shelf quantity, the sum of the batches, the difference and how many batches it has.
+A product with batches and no shelf row is read as a shelf of zero and included, because leaving it out would hide stock
+the batches say is there. Rows are ordered by the size of the difference, largest first, then by product name so the same
+shelf reads in the same order. The response says how many products were checked, how many disagree before the page is
+cut, and whether the page was cut. Nothing is written; the reading takes no window, because a window would raise the
+question of which window the batches should be summed over.
+
+**Files changed:**
+
+- `src/stock/stock-query.dto.ts`: the query of the reading, a page size and nothing else.
+- `src/stock/stock.service.ts`: the reading, the shelf against the batch sum, and the ordering.
+- `src/stock/stock.controller.ts`: the route.
+- `test/unit/stock-query.dto.spec.ts`: the page size default and its range.
+- `test/integration/stock-reconciliation.spec.ts`: a matched product left out, a shelf above its batch, unbatched stock,
+  a batch with no shelf row, the page cut, an empty branch, a foreign branch and a bad page size.
+- `docs/api-routes.md`: the route.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                              | Result                                                                |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| A matched product is left out      | Ten on the shelf and a batch of ten does not appear                   |
+| Unbatched stock shows as a surplus | `4.000` on the shelf and no batch reads `+4.000` with `0` batches     |
+| A batch with no shelf row shows    | The orphan batch of `3.000` reads `-3.000` against a shelf of `0.000` |
+| A shelf above its batch shows      | `7.000` against `5.000` reads `+2.000`                                |
+| The order is by size, then name    | `4.000`, `-3.000`, `2.000`                                            |
+| The page is cut and says so        | `limit=2` returns two rows, `mismatchCount 3`, `truncated true`       |
+| An empty branch is not an error    | `productsChecked 0`, no rows, `200`                                   |
+| A foreign branch is refused        | `404`, and an unknown branch `404`                                    |
+| A bad page size is refused         | `400`, `limit must be a whole number between 1 and 500`               |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 40 suites, 436 tests passed |
+| `npm run test:integration` | 46 suites, 407 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One reading, one query parser, one route, two test files, one document and this entry. No
+schema change, no migration, no write path.
+
+**Blockers / risks:**
+
+1. **The reading reads the whole branch into memory.** Every shelf row and a grouped sum of its batches, then the
+   disagreements are ordered in the application. That is right for a branch of a few thousand products and would need a
+   query-side order and a page before it served a chain of large branches.
+2. **A difference is not evidence of which side is wrong.** The reading says the shelf and its batches disagree, not
+   which one to trust. That is deliberate: only a count settles it, and the count is the next step the pharmacist takes.
+3. **Stock held without a batch number is all difference.** It shows correctly as shelf stock the batches cannot
+   explain, but a pharmacy that receives everything without batch numbers would see its whole shelf in this report.
+
+**Next task:** the employees and permissions module, which main named as the next module: a staff model with roles, and
+the permission checks the existing routes already assume.

@@ -82,6 +82,23 @@ export interface LowStockQuery {
 }
 
 /**
+ * Reads the query of the reconciliation reading. It takes a page size and nothing else: the reading is of the shelf as
+ * it stands now, so a window would only invite the question of which window the batches should be summed over.
+ */
+export function parseReconciliationQuery(input: unknown): { limit: number } {
+  const query = asQuery(input);
+  const problems: string[] = [];
+
+  const limit = parseLimit(query.limit, 100, 500, problems);
+
+  if (problems.length > 0) {
+    throw new BadRequestException(problems);
+  }
+
+  return { limit };
+}
+
+/**
  * Reads the query of the low-stock reading: the threshold is required, because what counts as low is the caller's
  * judgement and not a rule this API should invent, and the page size is optional.
  */
