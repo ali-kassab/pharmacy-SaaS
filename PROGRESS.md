@@ -6590,3 +6590,76 @@ no test change.
 
 **Next task:** the employees and permissions module continues: giving a member a role and taking it away, so the roles
 the staff list reads can be set through the API.
+
+## Cycle 88: 31 December 2026, 23:15-23:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-087, the pharmacy's own roles, and who holds them
+
+**Why this task.** Cycle 84 made the staff list read the roles a member holds, and cycle 85 could end an assignment, but
+nothing in the API could create a role or give one to a person. A role was a row written by hand, which made the staff
+model true in the database and unusable through the API. This closes it.
+
+**Scope completed:** `GET /roles` lists the pharmacy's roles with how many members hold each. `POST /roles` creates one,
+trimmed and with its spacing collapsed, and refuses a name the pharmacy already uses with `409`, because two roles with
+one name would make every reading of a person's roles ambiguous. `POST /members/:userId/roles` gives a role to a member
+and returns the roles they hold afterwards; giving the same role twice changes nothing and writes no second audit entry.
+`DELETE /members/:userId/roles/:roleId` takes it away and refuses one that is not held with `404`. A role or a member
+from another pharmacy is `404`, the same answer as one that does not exist. Every change writes an audit entry: role
+creation, the grant and the revocation, each naming the member and the role.
+
+The names are the pharmacy's own. Nothing here carries a fixed list of roles, because what a pharmacy calls its staff is
+its own business, and nothing here grants access to anything: section 4 leaves authorization to the owner, and this is the
+data enforcement will read.
+
+**Files changed:**
+
+- `src/staff/roles.dto.ts`: the role body and the role reference.
+- `src/staff/roles.service.ts`: the list, the create, the grant and the revocation.
+- `src/staff/roles.controller.ts`, `src/staff/staff.module.ts`: the routes and their wiring.
+- `test/unit/roles.dto.spec.ts`, `test/integration/roles-module.spec.ts`: the bodies, the duplicate, the grant, the
+  revocation, the counts and the refusals.
+- `docs/api-routes.md`, `PROGRESS.md`: the routes and this entry.
+
+**Acceptance evidence:**
+
+| Check                                        | Result                                                        |
+| -------------------------------------------- | ------------------------------------------------------------- |
+| A role is created and listed                 | `201`, then the list carries it with `memberCount 0`          |
+| A duplicate name is refused                  | `409`, `already has a role called Cashier`, spacing collapsed |
+| A role is given to a member                  | `201`, the member's roles read `["Pharmacist"]`               |
+| The staff list shows it                      | The branch's staff row carries the role                       |
+| Giving it twice changes nothing              | One `member.role.grant` audit entry                           |
+| The holder count follows                     | `memberCount 1`                                               |
+| Taking it away empties the member            | `200`, roles `[]`, one `member.role.revoke` entry             |
+| Taking away one not held is refused          | `404`, `does not hold the role Pharmacist`                    |
+| A stranger, a foreign member, a foreign role | `404` each                                                    |
+| A body that is not a role id                 | `400`, `roleId must be a UUID`                                |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 424 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two new files and one changed in the staff module, two test files, the route document and
+this entry. No schema change, no migration, no change to an existing route.
+
+**Blockers / risks:**
+
+1. **A role has no permissions.** The permission catalogue and the role-permission link exist in the data model and are
+   empty, so a role is a name and nothing more. That is honest while authorization is deferred, but a reader could
+   mistake a role for access control, and the route document says it is not.
+2. **A member cannot see their own roles without a branch.** The staff list is per branch; there is no route that reads
+   one member's roles except the response of a grant or a revocation. Worth adding when a staff screen exists.
+3. **Nothing stops the last owner losing their role.** With no enforcement and no rule about who may revoke what, a
+   pharmacy could take the Owner role away from everyone. That is a decision for the owner, not an invention here.
+
+**Next task:** reading one member's roles and permissions in a single call, or the permission catalogue that would make a
+role mean something. The first is smaller and useful for a staff screen; the second needs the owner's answer.
