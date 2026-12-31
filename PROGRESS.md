@@ -6525,3 +6525,68 @@ what the section does.
 
 **Next task:** the sixty-second path, built for a recruiter: a seeded demo and screenshots, and the README's second
 paragraph cut to what a hiring manager or a pharmacist would read.
+
+## Cycle 87: 31 December 2026, 20:15-20:45 EET
+
+**Phase:** 1, Presentation
+
+**Task ID and title:** T-086, the sixty-second path: a seeded demo and a walkthrough with real responses
+
+**Why this task.** Main asked what a visitor sees if they open the repository tonight, and the honest answer was nothing
+to click: no demo, no screenshots, no seeded data, and a second paragraph written for an engineer. A backend this size
+with no way in reads as a pile of routes. This cycle builds the way in.
+
+**Scope completed:** `npm run seed:demo` creates one demo pharmacy through `scripts/seed-demo.mjs`: two branches, two
+staff members with Owner and Cashier roles and branch assignments, a supplier, two customers, seven products priced in
+EGP, and nine batches, one already expired and one expiring within the month, with every shelf total equal to the sum of
+its batches. Running it twice writes nothing the second time and prints the same ids. `docs/demo.md` is a walkthrough of
+eight calls with the responses this repository actually returned when it was written, trimmed to the fields worth
+reading: health, the staff and their roles, the batch list with the expired box flagged, a sale, a return, the day's
+close, the low-stock reading, and the reconciliation. The README opens with what the thing is in one sentence, then the
+five commands that get to a running demo, then a short list of what it covers. No deployment was added, and the README
+still says the API refuses to start in production because authentication is a development header.
+
+**Files changed:**
+
+- `scripts/seed-demo.mjs`: the demo pharmacy, idempotent on its slug.
+- `package.json`: the `seed:demo` script.
+- `docs/demo.md`: the walkthrough with captured responses.
+- `README.md`: the opening, the sixty-second path and what it covers.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------- |
+| The seed creates a usable pharmacy       | 7 products, 9 batches, 2 staff with roles, 2 branches                      |
+| Running it twice writes nothing          | Second run reports `seeded: false` and the same ids                        |
+| The shelf equals its batches             | The reconciliation reading returns no disagreements                        |
+| The expired batch is visible and skipped | The batch list flags `PN-2411` as expired, and the sale did not take it    |
+| A sale and a return move the drawer      | `70.00` taken in cash, `35.00` refunded, `cashExpected 35.00`              |
+| Every block in the walkthrough is real   | Captured from the running API on 31 December, trimmed, not written by hand |
+
+**Commands executed and exact results:**
+
+| Command                | Result                                           |
+| ---------------------- | ------------------------------------------------ |
+| `npm run lint`         | Clean                                            |
+| `npm run format:check` | Clean                                            |
+| `npm run build`        | Clean                                            |
+| `npm run seed:demo`    | Twice: seeded, then `seeded: false`              |
+| The walkthrough        | Eight calls, all as captured in `docs/demo.md`   |
+| CI on this commit      | Full suite, see the run reported with this cycle |
+
+**Full-diff review result:** One script, one document, the README's opening and the package script. No route, no schema,
+no test change.
+
+**Blockers / risks:**
+
+1. **The demo data is fixtures, not a pharmacy.** Seven products with prices I chose, two customers, no history older
+   than the moment the seed runs. It shows the API answering, not a year of trading.
+2. **No screenshot of a screen, because there is no screen.** The walkthrough is the honest equivalent for an API: real
+   responses, captured. If a reviewer expects a picture, this is not one.
+3. **The walkthrough is pinned to one seed run.** The ids in `docs/demo.md` are from the run on 31 December; a reader's
+   own ids will differ, and the document says so by using the placeholders in the commands.
+
+**Next task:** the employees and permissions module continues: giving a member a role and taking it away, so the roles
+the staff list reads can be set through the API.

@@ -1,16 +1,59 @@
 # pharmacy-SaaS
 
-Multi-tenant pharmacy SaaS platform for pharmacies in Egypt: NestJS + TypeScript backend, PostgreSQL + Prisma, REST API only. Arabic (RTL) is the primary locale, English the secondary, EGP the primary currency.
+A multi-tenant backend for a pharmacy in Egypt: the counter, the stock, the buying and the readings over them, as a
+REST API. NestJS and TypeScript, PostgreSQL with row-level security, Prisma, EGP, Arabic-first.
 
-The backend now covers the counter and the buying: branches, products and suppliers, stock at a branch with its
-movement ledger, sales with voiding, purchase orders, supplier invoices, payments and the allocations that say which
-invoice a payment settled, credit notes, and the readings over all of it (takings by day, branch, product and user, a
-branch's day close, what each supplier is owed and their statement, what was bought and what sold). Every route is
-listed in [`docs/api-routes.md`](docs/api-routes.md), which also names what the specification asks for that is not
-built yet and why, so the index says what the API does and not what it was meant to do.
+It is an API, not an application: there is no screen yet. What there is, works: a sale takes the stock off the shelf in
+the same transaction that records the money, a batch that has expired is refused rather than sold, a return refunds the
+way the customer paid, and every reading a pharmacist asks for at closing time is one call.
 
-`PROGRESS.md` is the handover record: one entry per cycle, what changed, the checks and their exact results, and the
-risks left open.
+## See it work in a minute
+
+```bash
+cp .env.example .env
+docker compose up -d          # PostgreSQL
+npm ci && npm run prisma:generate && npm run db:migrate
+npm run seed:demo             # a demo pharmacy: two branches, two staff, seven products, nine batches
+npm run build && npm start    # the API on :3000
+```
+
+`seed:demo` prints the ids the API needs in two headers. With them, one sale and the day's close:
+
+```bash
+H=(-H 'x-dev-user-id: <userId>' -H 'x-tenant-id: <tenantId>' -H 'content-type: application/json')
+curl -s "${H[@]}" -X POST http://localhost:3000/branches/<branchId>/sales \
+  -d '{"lines":[{"productId":"<panadol>","quantity":"2"}],"payments":[{"method":"CASH","amount":"70.00"}]}'
+curl -s "${H[@]}" http://localhost:3000/reports/branches/<branchId>/day-close
+```
+
+The day's close comes back with the takings, the tenders, the refunds, the cash the drawer should hold, and the sales
+that recorded no tender:
+
+```json
+"taken": { "cash": "70.00", "card": "0.00", "total": "70.00" },
+"refunded": { "cash": "35.00", "card": "0.00", "storeCredit": "0.00", "total": "35.00" },
+"cashExpected": "35.00"
+```
+
+[`docs/demo.md`](docs/demo.md) is the same walkthrough with the real responses: the staff and their roles, the batch
+list with an expired box flagged, a sale, a return, the day close, the low-stock reading and the reconciliation of the
+shelf against its batches.
+
+## What it covers
+
+- **The counter.** A cart, a price taken from the product rather than the request, discounts, cash and card tenders,
+  voiding a sale, and returns that refund the way the customer paid or give store credit when the sale cannot be found.
+- **Stock.** Stock at a branch with its movement ledger, batches with expiry dates, transfers between branches, counts
+  that correct the books by a record rather than an edit, and a reconciliation of the shelf against its batches.
+- **Buying.** Suppliers, purchase orders, invoices, payments and the allocations that say which invoice a payment
+  settled, credit notes, and a supplier's statement.
+- **People.** Branches, staff assigned to them with the roles they hold, and an audit log of who did what.
+- **The readings.** Takings by day, branch, product and user, a branch's day close, expenses and the drawer, profit,
+  payables, and what was bought and sold.
+
+Every route is listed in [`docs/api-routes.md`](docs/api-routes.md), which also says what is not built yet and why.
+`DECISIONS.md` records the decisions behind the counter, `PROGRESS.md` is the handover record: one entry per cycle, what
+changed, the checks and their exact results, and the risks left open.
 
 ## Requirements
 
