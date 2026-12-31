@@ -103,11 +103,11 @@ describe('expenses module (integration)', () => {
   }
 
   it('records an expense and reads it back with the day it was spent', async () => {
+    // no day given, so it is today's expense: the drawer test below depends on that rather than on a fixed date
     const created = await post(`/branches/${branchA}/expenses`).send({
       category: 'electricity',
       amount: '450.00',
       method: 'CASH',
-      spentOn: '2026-12-30',
       note: 'December bill',
     });
 
@@ -116,9 +116,9 @@ describe('expenses module (integration)', () => {
       category: 'electricity',
       amount: '450.00',
       method: 'CASH',
-      spentOn: '2026-12-30',
       note: 'December bill',
     });
+    expect(created.body.data.spentOn).toMatch(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
 
     const list = await read(`/branches/${branchA}/expenses`);
     expect(list.status).toBe(200);
@@ -131,7 +131,6 @@ describe('expenses module (integration)', () => {
       category: 'supplies',
       amount: '50.00',
       method: 'CARD',
-      spentOn: '2026-12-30',
     });
     expect(card.status).toBe(201);
 

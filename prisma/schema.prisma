@@ -440,11 +440,14 @@ model StockBatch {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  branch    Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  product   Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
-  movements StockMovement[]
+  branch     Branch          @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  product    Product         @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  movements  StockMovement[]
+  stockTakes StockTakeLine[]
 
   @@unique([branchId, productId, batchNumber])
+  // Composite key target, so a stocktake line can name a batch together with its tenant.
+  @@unique([id, tenantId])
   @@map("stock_batch")
 }
 
@@ -620,13 +623,16 @@ model StockTakeLine {
   tenantId        String  @map("tenant_id") @db.Uuid
   stockTakeId     String  @map("stock_take_id") @db.Uuid
   productId       String  @map("product_id") @db.Uuid
+  /** The batch counted, when the count was of one box's batch rather than the product's whole shelf. */
+  batchId         String? @map("batch_id") @db.Uuid
   systemQuantity  Decimal @map("system_quantity") @db.Decimal(14, 3)
   countedQuantity Decimal @map("counted_quantity") @db.Decimal(14, 3)
   /** Counted less system: negative is stock the books had and the shelf did not. */
   difference      Decimal @db.Decimal(14, 3)
 
-  take    StockTake @relation(fields: [stockTakeId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  product Product   @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  take    StockTake  @relation(fields: [stockTakeId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  product Product    @relation(fields: [productId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  batch   StockBatch? @relation(fields: [batchId, tenantId], references: [id, tenantId], onDelete: Restrict)
 
   @@index([tenantId, stockTakeId])
   @@map("stock_take_line")

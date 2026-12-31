@@ -6049,3 +6049,71 @@ documents and this entry. Two new routes.
    report does not show it yet.
 
 **Next task:** batches in the stocktake, so a count corrects the batch rows as well as the shelf total.
+
+## Cycle 80: 31 December 2026, 02:15-02:35 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-079, a stocktake can count a batch, so the count corrects the batch rows too
+
+**Why this task.** The last cycle shipped a count that corrected the shelf total and left the batch rows alone, so a count
+that found fewer boxes left the batches saying there were more than the shelf held, and the expiry report kept promising
+stock that had gone. This closes that gap rather than starting another module.
+
+**Scope completed:** a stocktake line may name a `batchId`. A line with a batch counts that batch: the books said what the
+batch held, the difference is applied to the batch row and the shelf total moves by the same difference so the two stay
+in step, and the movement names the batch. A line without one still counts the whole product and sets the shelf total, as
+before. A batch that is not this product's at this branch is refused with `404`, and the batch is carried on the line and
+in the response so a reader can see which box was counted. The foreign key is composite on `(batch_id, tenant_id)`, so a
+cross-tenant batch cannot be named even by a mistake.
+
+**Files changed:**
+
+- `prisma/schema.prisma`: `batchId` on `StockTakeLine`, its relation, and the composite key target on `StockBatch`.
+- `prisma/migrations/20261231021500_stock_take_batch/migration.sql`: the column, the unique index that makes the composite
+  foreign key possible, and the key itself.
+- `src/stock/stock-takes.dto.ts`: the optional batch, validated as a UUID.
+- `src/stock/stock-takes.service.ts`: the batch path in the count, and the batch on the line view.
+- `test/unit/stock-takes.dto.spec.ts`: the batch kept and a bad one refused.
+- `test/integration/stock-takes-module.spec.ts`: two cases, a batch counted and a foreign batch refused.
+- `docs/data-model.md`, `docs/api-routes.md`: the batch on a line.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                    |
+| ---------------------------------------- | --------------------------------------------------------- |
+| A batch count reads the batch's quantity | `SOON` held `5.000`, `3.000` counted, `-2.000` difference |
+| The batch row is corrected               | The batch reads `3.000` afterwards                        |
+| The shelf total moves with the batch     | Ten on the shelf becomes `8.000`                          |
+| The movement names the batch             | One movement, `-2.000`, carrying the batch id             |
+| A batch from another product is refused  | `404`, `is not a batch of ...`                            |
+| A whole-product count still works        | The earlier cases pass unchanged                          |
+| Checks green                             | See below                                                 |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 40 suites, 432 tests passed |
+| `npm run test:integration` | 45 suites, 399 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One migration, the schema, two source files, two test files, two documents and this entry.
+No dependency, no new route; the count body gains an optional batch per line.
+
+**Blockers / risks:**
+
+1. **A count can mix both kinds of line.** A product counted as a whole and one of its batches counted in the same
+   stocktake would double-count, and nothing refuses it. That is a validation the next cycle should add.
+2. **Unbatched stock is still invisible to a batch count.** A product whose stock was received without a batch number has
+   no batch row, so a batch count cannot see it and a whole-product count is the only way to correct it.
+3. **A test that depended on a fixed date was fixed in passing.** The expense drawer test dated its fixtures
+   `2026-12-30` and read today's close, so it passed only until midnight; it now dates them today. Worth naming because it
+   was a latent failure rather than a fault in this cycle's work.
+
+**Next task:** refuse a stocktake that counts a product and one of its batches at once, which is the double-count the
+batch path opened.

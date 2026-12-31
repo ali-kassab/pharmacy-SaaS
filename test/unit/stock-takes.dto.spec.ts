@@ -67,4 +67,20 @@ describe('parseCreateStockTake', () => {
       ),
     ).toContain('day must be a calendar date like 2026-12-30');
   });
+
+  it('keeps the batch a line names, and refuses one that is not a UUID', () => {
+    const parsed = parseCreateStockTake({
+      lines: [{ productId: PRODUCT, batchId: OTHER, countedQuantity: '2' }],
+    });
+
+    expect(parsed.lines[0]).toEqual({ productId: PRODUCT, batchId: OTHER, countedQuantity: '2' });
+
+    expect(
+      messagesOf(() =>
+        parseCreateStockTake({
+          lines: [{ productId: PRODUCT, batchId: 'the old one', countedQuantity: '2' }],
+        }),
+      ),
+    ).toContain('lines[0].batchId must be a UUID');
+  });
 });

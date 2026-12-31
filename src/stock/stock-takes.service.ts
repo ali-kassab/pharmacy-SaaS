@@ -8,6 +8,9 @@ import { parseCreateStockTake } from './stock-takes.dto';
 export interface StockTakeLineView {
   productId: string;
   productName: string;
+  /** The batch counted, when the line counted one rather than the product's whole shelf. */
+  batchId: string | null;
+  batchNumber: string | null;
   systemQuantity: string;
   countedQuantity: string;
   /** Counted less system: negative is stock the books had and the shelf did not. */
@@ -86,7 +89,27 @@ export class StockTakesService {
           where: { branchId_productId: { branchId, productId: line.productId } },
           select: { id: true, quantity: true },
         });
-        const systemQuantity = item ? item.quantity : new Prisma.Decimal(0);
+
+        // A line that names a batch counts that batch: the books said what the batch held, not what the shelf held, and
+        // the shelf total moves by the difference so the two stay in step.
+        let batchNumber: string | null = null;
+        let systemQuantity: Prisma.Decimal;
+        if (line.batchId === undefined) {
+          systemQuantity = item ? item.quantity : new Prisma.Decimal(0);
+        } else {
+          const batch = await tx.stockBatch.findFirst({
+            where: { id: line.batchId, tenantId, branchId, productId: line.productId },
+            select: { id: true, batchNumber: true, quantity: true },
+          });
+          if (!batch) {
+            throw new NotFoundException(
+              `Batch ${line.batchId} is not a batch of ${product.name} at this branch`,
+            );
+          }
+          batchNumber = batch.batchNumber;
+          systemQuantity = batch.quantity;
+        }
+
         const countedQuantity = new Prisma.Decimal(line.countedQuantity);
         const difference = countedQuantity.minus(systemQuantity);
 
@@ -95,50 +118,64 @@ export class StockTakesService {
             tenantId,
             stockTakeId: take.id,
             productId: line.productId,
+            batchId: line.batchId ?? null,
             systemQuantity,
             countedQuantity,
             difference,
           },
         });
 
-        if (difference.isZero()) {
-          lines.push({
-            productId: line.productId,
-            productName: product.name,
-            systemQuantity: systemQuantity.toFixed(3),
-            countedQuantity: countedQuantity.toFixed(3),
-            difference: '0.000',
-          });
-          continue;
-        }
+        if (!difference.isZero()) {
+          if (line.batchId === undefined) {
+            // The whole shelf was counted, so the shelf is set to what was counted.
+            await tx.stockItem.upsert({
+              where: { branchId_productId: { branchId, productId: line.productId } },
+              create: {
+                tenantId,
+                branchId,
+                productId: line.productId,
+                quantity: countedQuantity,
+              },
+              update: { quantity: countedQuantity },
+            });
+          } else {
+            // One batch was counted: the batch is set to what was counted and the shelf total moves by the difference.
+            await tx.stockBatch.updateMany({
+              where: { id: line.batchId, tenantId, branchId },
+              data: { quantity: countedQuantity },
+            });
+            await tx.stockItem.upsert({
+              where: { branchId_productId: { branchId, productId: line.productId } },
+              create: {
+                tenantId,
+                branchId,
+                productId: line.productId,
+                quantity: countedQuantity,
+              },
+              update: { quantity: { increment: difference } },
+            });
+          }
 
-        // The shelf is set to what was counted, and the movement records why it moved.
-        await tx.stockItem.upsert({
-          where: { branchId_productId: { branchId, productId: line.productId } },
-          create: {
-            tenantId,
-            branchId,
-            productId: line.productId,
-            quantity: countedQuantity,
-          },
-          update: { quantity: countedQuantity },
-        });
-        await tx.stockMovement.create({
-          data: {
-            tenantId,
-            branchId,
-            productId: line.productId,
-            quantityDelta: difference,
-            reason: 'ADJUSTMENT',
-            referenceType: 'stock_take',
-            referenceId: take.id,
-            createdBy: actorUserId,
-          },
-        });
+          await tx.stockMovement.create({
+            data: {
+              tenantId,
+              branchId,
+              productId: line.productId,
+              batchId: line.batchId ?? null,
+              quantityDelta: difference,
+              reason: 'ADJUSTMENT',
+              referenceType: 'stock_take',
+              referenceId: take.id,
+              createdBy: actorUserId,
+            },
+          });
+        }
 
         lines.push({
           productId: line.productId,
           productName: product.name,
+          batchId: line.batchId ?? null,
+          batchNumber,
           systemQuantity: systemQuantity.toFixed(3),
           countedQuantity: countedQuantity.toFixed(3),
           difference: difference.toFixed(3),
@@ -185,10 +222,12 @@ export class StockTakesService {
           lines: {
             select: {
               productId: true,
+              batchId: true,
               systemQuantity: true,
               countedQuantity: true,
               difference: true,
               product: { select: { name: true } },
+              batch: { select: { batchNumber: true } },
             },
           },
         },
@@ -200,6 +239,8 @@ export class StockTakesService {
       const lines: StockTakeLineView[] = take.lines.map((line) => ({
         productId: line.productId,
         productName: line.product.name,
+        batchId: line.batchId,
+        batchNumber: line.batch?.batchNumber ?? null,
         systemQuantity: line.systemQuantity.toFixed(3),
         countedQuantity: line.countedQuantity.toFixed(3),
         difference: line.difference.toFixed(3),

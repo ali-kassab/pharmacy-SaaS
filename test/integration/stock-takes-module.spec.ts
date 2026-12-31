@@ -158,6 +158,79 @@ describe('stock takes module (integration)', () => {
     ]);
   });
 
+  it('counts one batch, and the shelf total moves with it', async () => {
+    const product = await owner.product.create({
+      data: { tenantId: tenantA, name: `Batch count ${suffix}`, unit: 'box', sellPrice: '10.0000' },
+    });
+
+    for (const batchNumber of ['SOON', 'LATE']) {
+      const received = await post(`/branches/${branchA}/stock/receive`).send({
+        productId: product.id,
+        quantity: '5.000',
+        batchNumber,
+        expiryDate: batchNumber === 'SOON' ? '2029-01-31' : '2029-06-30',
+      });
+      expect(received.status).toBe(201);
+    }
+
+    const soon = await owner.stockBatch.findUnique({
+      where: {
+        branchId_productId_batchNumber: {
+          branchId: branchA,
+          productId: product.id,
+          batchNumber: 'SOON',
+        },
+      },
+    });
+
+    const take = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: product.id, batchId: soon!.id, countedQuantity: '3.000' }],
+    });
+
+    expect(take.status).toBe(201);
+    expect(take.body.data.lines[0]).toMatchObject({
+      batchNumber: 'SOON',
+      systemQuantity: '5.000',
+      countedQuantity: '3.000',
+      difference: '-2.000',
+    });
+
+    const after = await owner.stockBatch.findUnique({ where: { id: soon!.id } });
+    expect(after!.quantity.toFixed(3)).toBe('3.000');
+
+    // the shelf total follows the batch: ten on the shelf, two missing from one batch
+    expect(await shelf(product.id)).toBe('8.000');
+
+    const movement = await owner.stockMovement.findFirst({
+      where: {
+        tenantId: tenantA,
+        branchId: branchA,
+        productId: product.id,
+        referenceType: 'stock_take',
+      },
+    });
+    expect(movement!.batchId).toBe(soon!.id);
+    expect(movement!.quantityDelta.toFixed(3)).toBe('-2.000');
+  });
+
+  it('refuses a batch that is not this product at this branch', async () => {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Foreign batch ${suffix}`,
+        unit: 'box',
+        sellPrice: '5.0000',
+      },
+    });
+
+    const response = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: product.id, batchId: randomUUID(), countedQuantity: '1' }],
+    });
+
+    expect(response.status).toBe(404);
+    expect(response.body.message).toMatch(/is not a batch of/);
+  });
+
   it('reads the count back', async () => {
     const list = await read(
       `/branches/${branchA}/stock/takes/${'00000000-0000-7000-8000-000000000000'}`,

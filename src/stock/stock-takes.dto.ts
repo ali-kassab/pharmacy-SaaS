@@ -8,6 +8,8 @@ import { BadRequestException } from '@nestjs/common';
  */
 export interface StockTakeLineInput {
   productId: string;
+  /** Optional: the batch counted, when the count is of one box's batch rather than the product's whole shelf. */
+  batchId?: string;
   countedQuantity: string;
 }
 
@@ -66,6 +68,16 @@ export function parseCreateStockTake(input: unknown): CreateStockTakeInput {
       }
       seen.add(productId);
 
+      let batchId: string | undefined;
+      if (line.batchId !== undefined && line.batchId !== null && line.batchId !== '') {
+        const text = typeof line.batchId === 'string' ? line.batchId.trim() : '';
+        if (!UUID_PATTERN.test(text)) {
+          problems.push(`${label}.batchId must be a UUID`);
+          return;
+        }
+        batchId = text;
+      }
+
       const countedQuantity =
         typeof line.countedQuantity === 'string' ? line.countedQuantity.trim() : '';
       if (countedQuantity === '') {
@@ -79,7 +91,11 @@ export function parseCreateStockTake(input: unknown): CreateStockTakeInput {
         return;
       }
 
-      lines.push({ productId, countedQuantity });
+      lines.push(
+        batchId === undefined
+          ? { productId, countedQuantity }
+          : { productId, batchId, countedQuantity },
+      );
     });
   }
 
