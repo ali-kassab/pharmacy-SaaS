@@ -6472,3 +6472,56 @@ existing response beyond the new `endedAt` field on a staff row.
 3. **Nothing enforces a permission.** Deliberately, until the owner sets the authorization model.
 
 **Next task:** giving a member a role and taking it away, so the roles the staff list reads can be set through the API.
+
+## Cycle 86: 31 December 2026, 17:25-17:40 EET
+
+**Phase:** 1, Documentation
+
+**Task ID and title:** T-085, the route index says what the API does, not what it was waiting on
+
+**Why this task.** The route index ended with a section saying batch receiving, counter returns and counter payments were
+not built, each waiting on a decision. All three shipped, in cycles 63, 66 and 67. A stale document is worse than a
+missing one because a reader believes it, and this one understated the project to anyone who opened it. Main named it as
+the one thing in the repository that is wrong in a way that misleads a reader, and it came before presentation work.
+
+**Scope completed:** the closing section of `docs/api-routes.md` now says what is here and what is not. It names the
+three routes that once waited on a decision, with the path of each. It lists what the specification asks for and the API
+does not have, with the reason: prescriptions, orders and delivery, notifications, subscription management and the super
+admin console, a dashboard, parked sales, offline operation, real authentication and authorization, and tax on a sale.
+The README sentence that pointed at that section said it named three features, which is no longer true, so it now says
+what the section does.
+
+**Files changed:**
+
+- `docs/api-routes.md`: the closing section, rewritten against the routes the file itself lists.
+- `README.md`: one sentence, the pointer to that section.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                    | Result                                                            |
+| ---------------------------------------- | ----------------------------------------------------------------- |
+| The three that shipped are named as here | Batch receiving, counter returns and counter payments, with paths |
+| What is missing is named with a reason   | Nine items, each with the decision or module it waits on          |
+| No claim contradicts the routes above it | Each named route exists in the tables in the same file            |
+| Documentation only                       | No source or test file touched                                    |
+
+**Commands executed and exact results:**
+
+| Command                | Result                                           |
+| ---------------------- | ------------------------------------------------ |
+| `npm run format:check` | Clean                                            |
+| CI on this commit      | Full suite, see the run reported with this cycle |
+
+**Full-diff review result:** Two documents and this entry. No code, no test, no migration.
+
+**Blockers / risks:**
+
+1. **The rest of the index is only as good as the cycles that wrote it.** This cycle checked the closing section against
+   the routes in the same file; the same check has not been made row by row for every route, and that is a reading task
+   rather than an edit.
+2. **The README's coverage paragraph is incomplete rather than wrong.** It does not mention staff, expenses, stocktakes,
+   reconciliation or customer credits. It is being rewritten in the next cycle with the sixty-second path.
+
+**Next task:** the sixty-second path, built for a recruiter: a seeded demo and screenshots, and the README's second
+paragraph cut to what a hiring manager or a pharmacist would read.

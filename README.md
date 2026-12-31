@@ -6,8 +6,8 @@ The backend now covers the counter and the buying: branches, products and suppli
 movement ledger, sales with voiding, purchase orders, supplier invoices, payments and the allocations that say which
 invoice a payment settled, credit notes, and the readings over all of it (takings by day, branch, product and user, a
 branch's day close, what each supplier is owed and their statement, what was bought and what sold). Every route is
-listed in [`docs/api-routes.md`](docs/api-routes.md), which also names the three features the specification asks for
-that are not built yet and what each is waiting on.
+listed in [`docs/api-routes.md`](docs/api-routes.md), which also names what the specification asks for that is not
+built yet and why, so the index says what the API does and not what it was meant to do.
 
 `PROGRESS.md` is the handover record: one entry per cycle, what changed, the checks and their exact results, and the
 risks left open.

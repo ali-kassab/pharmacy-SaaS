@@ -152,10 +152,24 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## What these routes do not cover yet
 
-Three things the specification names are not here, each waiting on a decision rather than on code:
+The counter, the buying and the readings over both are here, including the three that once waited on a decision:
+receiving into a batch (`POST /branches/:branchId/stock/receive` with a batch number and an expiry), counter returns
+(`POST /branches/:branchId/sales/:id/returns`), and counter payments, recorded with the sale or after it
+(`POST /branches/:branchId/sales/:id/payments`).
 
-- **Receiving a purchase order into batches**, because which batch leaves the shelf on a sale is undecided.
-- **Returns**, because how a refund is given is undecided. Voiding a sale is not a return: a void corrects a
-  mistake at the counter, a return takes back goods a customer brings back.
-- **Counter payments**, because the methods accepted are undecided. Until they exist, a sale records no tender, and
-  the day close says so in its own response.
+What the specification names and this API does not have:
+
+- **Prescriptions.** Recording and dispensing a prescription is subject to professional and legal requirements the
+  owner has not set, so nothing here invents them.
+- **Orders and delivery.** Order intake, preparation, courier assignment and status tracking.
+- **Notifications.** Inventory, expiry, order and subscription alerts.
+- **Subscription management and the super admin console.** Plans, renewals, branch and user limits, and the platform
+  side of running a pharmacy business.
+- **A dashboard.** The readings exist under `/reports`; there is no single aggregate a front end opens first.
+- **Parked sales.** A suspended cart is in the data model and has no route yet.
+- **Offline operation.** Section 7's outbox and conflict handling are designed and not built, and the policy it needs
+  is not approved.
+- **Real authentication and authorization.** The development user header stands in for a signed-in user, and the
+  application refuses to start with `NODE_ENV=production`. Roles are stored and nothing enforces them.
+- **Tax on a sale.** A purchase invoice carries the supplier's tax total as given; a sale records none, because the
+  Egyptian tax treatment of medicines is a professional question the owner has not answered.
