@@ -92,6 +92,11 @@ implementation reads it.
 
 **Where:** `membership_branch`, the staff routes at a branch, and the audit entry each new assignment writes.
 
+**An assignment ends rather than disappearing.** The row keeps the moment it ended, the staff list shows who works there
+now, and the history is one flag away. A person who comes back has the same row with the end cleared, not a second row,
+because the row answers one question: does this person work at this branch. The two events stay apart in the audit log,
+which is where the sequence of periods belongs.
+
 ## What is not decided here
 
 The owner's staged decisions D2 (offline invoice numbering), D3 (the medicine catalogue source) and D4 (subscription

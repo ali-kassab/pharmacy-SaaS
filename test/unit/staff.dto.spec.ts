@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { parseAssignStaff } from '../../src/staff/staff.dto';
+import { parseAssignStaff, parseStaffListQuery } from '../../src/staff/staff.dto';
 
 const USER = '11111111-1111-7111-8111-111111111111';
 
@@ -27,5 +27,23 @@ describe('parseAssignStaff', () => {
       'userId must be a UUID',
     );
     expect(messagesOf(() => parseAssignStaff([]))).toContain('body must be an object');
+  });
+});
+
+describe('parseStaffListQuery', () => {
+  it('leaves ended assignments out by default', () => {
+    expect(parseStaffListQuery({})).toEqual({ includeEnded: false });
+  });
+
+  it('reads the flag that asks for them', () => {
+    expect(parseStaffListQuery({ includeEnded: 'true' })).toEqual({ includeEnded: true });
+    expect(parseStaffListQuery({ includeEnded: '1' })).toEqual({ includeEnded: true });
+    expect(parseStaffListQuery({ includeEnded: 'false' })).toEqual({ includeEnded: false });
+  });
+
+  it('refuses a flag that is neither', () => {
+    expect(messagesOf(() => parseStaffListQuery({ includeEnded: 'yes' }))).toContain(
+      'includeEnded must be true or false',
+    );
   });
 });

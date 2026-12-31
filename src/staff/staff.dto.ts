@@ -28,3 +28,32 @@ export function parseAssignStaff(input: unknown): AssignStaffInput {
 
   return { userId };
 }
+
+/** Whether the staff list includes people who have stopped working at the branch. */
+export interface StaffListQuery {
+  includeEnded: boolean;
+}
+
+/**
+ * Reads the query of the staff list. Ended assignments are left out by default, because the question the list answers
+ * is who works here now; the history is one flag away.
+ */
+export function parseStaffListQuery(input: unknown): StaffListQuery {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new BadRequestException(['query must be an object']);
+  }
+  const query = input as Record<string, unknown>;
+
+  const raw = query.includeEnded;
+  if (raw === undefined || raw === null || raw === '') {
+    return { includeEnded: false };
+  }
+  const text = typeof raw === 'string' ? raw.trim().toLowerCase() : String(raw);
+  if (text === 'true' || text === '1') {
+    return { includeEnded: true };
+  }
+  if (text === 'false' || text === '0') {
+    return { includeEnded: false };
+  }
+  throw new BadRequestException(['includeEnded must be true or false']);
+}

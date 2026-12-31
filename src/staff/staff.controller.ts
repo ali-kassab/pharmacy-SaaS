@@ -2,9 +2,11 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -30,11 +32,12 @@ export class StaffController {
   async list(
     @Req() request: RequestWithTenantContext,
     @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
   ): Promise<{ data: StaffView[] }> {
     if (!isUuid(branchId)) {
       throw new BadRequestException(['branchId must be a UUID']);
     }
-    return { data: await this.staff.list(this.context(request).tenantId, branchId) };
+    return { data: await this.staff.list(this.context(request).tenantId, branchId, query) };
   }
 
   /** Puts a member of the pharmacy on this branch. Assigning the same person again changes nothing. */
@@ -48,5 +51,21 @@ export class StaffController {
       throw new BadRequestException(['branchId must be a UUID']);
     }
     return { data: await this.staff.assign(this.context(request), branchId, body) };
+  }
+
+  /**
+   * Ends a person's work at this branch. The assignment is closed rather than erased, so the record of who worked
+   * here survives and the response says when it ended.
+   */
+  @Delete(':userId')
+  async end(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Param('userId') userId: string,
+  ): Promise<{ data: StaffView }> {
+    if (!isUuid(branchId) || !isUuid(userId)) {
+      throw new BadRequestException(['branchId and userId must be UUIDs']);
+    }
+    return { data: await this.staff.end(this.context(request), branchId, userId) };
   }
 }

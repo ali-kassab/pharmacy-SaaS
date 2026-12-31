@@ -6406,3 +6406,69 @@ schema change, no migration, no change to an existing route.
 
 **Next task:** ending a branch assignment, so a person who leaves a branch stops appearing in its staff list without the
 record disappearing.
+
+## Cycle 85: 31 December 2026, 17:15-17:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-084, an assignment ends, so a person who leaves a branch stops appearing there
+
+**Why this task.** Cycle 84 could put a person on a branch and never take them off, so a branch's staff list only grew.
+That is not a staff model, it is a list of everyone who ever worked there. This closes it the way every other record in
+this repository closes: with a date, not a deletion.
+
+**Scope completed:** `DELETE /branches/:branchId/staff/:userId` ends the assignment and returns it with the moment it
+ended. The list of who works at a branch leaves ended assignments out, and `?includeEnded=true` adds them with their
+ending date, so the history survives and the everyday list stays short. Ending an assignment that has already ended
+returns the same moment and writes no second audit entry. Ending a person who does not work at that branch is `404`, and
+so is ending someone who is not a member of this pharmacy. Assigning a person who has left brings them back by clearing
+the end on the same row rather than adding a second row, and the audit log keeps the two events apart. A migration adds
+`ended_at` and the branch index the staff list needs, since the primary key leads with the membership.
+
+**Files changed:**
+
+- `prisma/schema.prisma`, `prisma/migrations/20261231171500_membership_branch_end/migration.sql`: `ended_at` and its
+  index.
+- `src/staff/staff.dto.ts`: the list query, ended assignments out by default.
+- `src/staff/staff.service.ts`: the end, the idempotence, the return, and the assignment that clears an old end.
+- `src/staff/staff.controller.ts`: the route.
+- `test/unit/staff.dto.spec.ts`, `test/integration/staff-module.spec.ts`: the flag, the ending, the return, and the two
+  refusals.
+- `docs/api-routes.md`, `DECISIONS.md`, `PROGRESS.md`: the route, decision 4 extended, this entry.
+
+**Acceptance evidence:**
+
+| Check                                   | Result                                                               |
+| --------------------------------------- | -------------------------------------------------------------------- |
+| Ending removes the person from the list | The current list holds only the person still working there           |
+| The record survives the ending          | `includeEnded=true` shows the person with a non-null `endedAt`       |
+| The ending is audited once              | One `staff.end` entry                                                |
+| Ending twice changes nothing            | `200`, the same moment, still one `staff.end` entry                  |
+| Coming back reuses the row              | `201`, `endedAt` null, two rows for the branch, three `staff.assign` |
+| Ending an assignment that is not there  | `404`, `does not work at this branch`                                |
+| Ending a stranger                       | `404`, `is not a member of this pharmacy`                            |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 41 suites, 442 tests passed |
+| `npm run test:integration` | 47 suites, 418 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One column and one index, one route, two test files, three documents. No change to an
+existing response beyond the new `endedAt` field on a staff row.
+
+**Blockers / risks:**
+
+1. **A period is not stored, only the last ending.** One row per person per branch means a person who leaves, returns and
+   leaves again keeps one end date, and the earlier period lives only in the audit log. That is a deliberate trade and it
+   is written into decision 4; if a pharmacy ever needs the periods themselves, the row becomes a table of periods.
+2. **Roles still cannot be given through the API.** Unchanged from cycle 84 and still the gap that matters most for this
+   module: a role is a row written by hand.
+3. **Nothing enforces a permission.** Deliberately, until the owner sets the authorization model.
+
+**Next task:** giving a member a role and taking it away, so the roles the staff list reads can be set through the API.

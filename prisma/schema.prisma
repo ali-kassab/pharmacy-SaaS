@@ -292,9 +292,12 @@ model MembershipRole {
 }
 
 model MembershipBranch {
-  membershipId String @map("membership_id") @db.Uuid
-  tenantId     String @map("tenant_id") @db.Uuid
-  branchId     String @map("branch_id") @db.Uuid
+  membershipId String    @map("membership_id") @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  branchId     String    @map("branch_id") @db.Uuid
+  /// When this person stopped working at this branch. Null while they work there; an ended assignment is kept so the
+  /// record of who worked where survives, and assigning the person again clears it rather than writing a second row.
+  endedAt      DateTime? @map("ended_at") @db.Timestamptz(3)
 
   membership Membership @relation(fields: [membershipId, tenantId], references: [id, tenantId], onDelete: Cascade)
   branch     Branch     @relation(fields: [branchId, tenantId], references: [id, tenantId], onDelete: Cascade)

@@ -185,6 +185,93 @@ describe('staff module (integration)', () => {
     expect(worker.roles).toEqual([`Cashier ${suffix}`]);
   });
 
+  it('ends a branch assignment, and the record survives the ending', async () => {
+    const ended = await request(app.getHttpServer())
+      .delete(`/branches/${branchA1}/staff/${userInvited}`)
+      .set('x-dev-user-id', userRequesting)
+      .set('x-tenant-id', tenantA);
+
+    expect(ended.status).toBe(200);
+    expect(ended.body.data).toMatchObject({ userId: userInvited });
+    expect(ended.body.data.endedAt).not.toBeNull();
+
+    // the list of who works here no longer shows them
+    const current = await read(`/branches/${branchA1}/staff`);
+    expect(current.body.data.map((row: { userId: string }) => row.userId)).toEqual([userWorker]);
+
+    // the history still does, with the moment it ended
+    const history = await read(`/branches/${branchA1}/staff?includeEnded=true`);
+    const invited = history.body.data.find((row: { userId: string }) => row.userId === userInvited);
+    expect(invited.endedAt).not.toBeNull();
+
+    const audits = await owner.auditLog.count({
+      where: { tenantId: tenantA, branchId: branchA1, action: 'staff.end' },
+    });
+    expect(audits).toBe(1);
+  });
+
+  it('treats ending an ended assignment as the same fact', async () => {
+    const first = await owner.membershipBranch.findFirst({
+      where: { tenantId: tenantA, branchId: branchA1 },
+      orderBy: { endedAt: 'asc' },
+      select: { endedAt: true },
+    });
+
+    const again = await request(app.getHttpServer())
+      .delete(`/branches/${branchA1}/staff/${userInvited}`)
+      .set('x-dev-user-id', userRequesting)
+      .set('x-tenant-id', tenantA);
+
+    expect(again.status).toBe(200);
+    expect(new Date(again.body.data.endedAt).getTime()).toBe(first!.endedAt!.getTime());
+    expect(
+      await owner.auditLog.count({
+        where: { tenantId: tenantA, branchId: branchA1, action: 'staff.end' },
+      }),
+    ).toBe(1);
+  });
+
+  it('brings a person back by assigning them again, without a second row', async () => {
+    const back = await post(`/branches/${branchA1}/staff`).send({ userId: userInvited });
+    expect(back.status).toBe(201);
+    expect(back.body.data.endedAt).toBeNull();
+
+    const list = await read(`/branches/${branchA1}/staff`);
+    expect(list.body.data.map((row: { fullName: string }) => row.fullName).sort()).toEqual([
+      'Staff invited',
+      'Staff worker',
+    ]);
+
+    const rows = await owner.membershipBranch.count({
+      where: { tenantId: tenantA, branchId: branchA1 },
+    });
+    expect(rows).toBe(2);
+
+    expect(
+      await owner.auditLog.count({
+        where: { tenantId: tenantA, branchId: branchA1, action: 'staff.assign' },
+      }),
+    ).toBe(3);
+  });
+
+  it('refuses to end an assignment that does not exist', async () => {
+    const never = await request(app.getHttpServer())
+      .delete(`/branches/${branchA2}/staff/${userInvited}`)
+      .set('x-dev-user-id', userRequesting)
+      .set('x-tenant-id', tenantA);
+
+    expect(never.status).toBe(404);
+    expect(never.body.message).toMatch(/does not work at this branch/);
+
+    const stranger = await request(app.getHttpServer())
+      .delete(`/branches/${branchA1}/staff/${userOutsider}`)
+      .set('x-dev-user-id', userRequesting)
+      .set('x-tenant-id', tenantA);
+
+    expect(stranger.status).toBe(404);
+    expect(stranger.body.message).toMatch(/is not a member of this pharmacy/);
+  });
+
   it('refuses a user who is not a member, and one from another pharmacy', async () => {
     const outsider = await post(`/branches/${branchA1}/staff`).send({ userId: userOutsider });
     expect(outsider.status).toBe(404);

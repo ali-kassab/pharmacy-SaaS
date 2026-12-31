@@ -24,10 +24,11 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## Staff, at one branch
 
-| Method | Path                        | Takes  | Returns                                                    |
-| ------ | --------------------------- | ------ | ---------------------------------------------------------- |
-| GET    | `/branches/:branchId/staff` | none   | Who works there, with membership status and roles, `200`   |
-| POST   | `/branches/:branchId/staff` | userId | The member on that branch, `201`; a repeat changes nothing |
+| Method | Path                                | Takes                   | Returns                                                                                                           |
+| ------ | ----------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| GET    | `/branches/:branchId/staff`         | optional `includeEnded` | Who works there now, with membership status and roles, `200`; `includeEnded=true` adds the assignments that ended |
+| POST   | `/branches/:branchId/staff`         | userId                  | The member on that branch, `201`; a repeat changes nothing                                                        |
+| DELETE | `/branches/:branchId/staff/:userId` | UUID                    | The assignment, closed with the moment it ended, `200`                                                            |
 
 ## Products and price quotes
 
