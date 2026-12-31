@@ -332,6 +332,92 @@ describe('stock takes module (integration)', () => {
     expect(await shelf(product.id)).toBe('6.000');
   });
 
+  it('refuses a batch count that would take the shelf below zero', async () => {
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Short shelf ${suffix}`,
+        unit: 'box',
+        sellPrice: '9.0000',
+      },
+    });
+    const received = await post(`/branches/${branchA}/stock/receive`).send({
+      productId: product.id,
+      quantity: '5.000',
+      batchNumber: 'OVER',
+      expiryDate: '2029-04-30',
+    });
+    expect(received.status).toBe(201);
+
+    const batch = await owner.stockBatch.findUnique({
+      where: {
+        branchId_productId_batchNumber: {
+          branchId: branchA,
+          productId: product.id,
+          batchNumber: 'OVER',
+        },
+      },
+    });
+
+    // the books disagree: the shelf says three while the batch says five
+    await owner.stockItem.update({
+      where: { branchId_productId: { branchId: branchA, productId: product.id } },
+      data: { quantity: '3.000' },
+    });
+
+    const before = await owner.stockTake.count({ where: { tenantId: tenantA } });
+    const refused = await post(`/branches/${branchA}/stock/takes`).send({
+      lines: [{ productId: product.id, batchId: batch!.id, countedQuantity: '0' }],
+    });
+
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toContain('would leave the shelf at -2.000');
+    expect(refused.body.message).toContain('the batch holds 5.000 and the shelf holds 3.000');
+
+    // nothing was written: no take, the shelf as it was, the batch as it was
+    expect(await owner.stockTake.count({ where: { tenantId: tenantA } })).toBe(before);
+    expect(await shelf(product.id)).toBe('3.000');
+    const batchAfter = await owner.stockBatch.findUnique({ where: { id: batch!.id } });
+    expect(batchAfter!.quantity.toFixed(3)).toBe('5.000');
+  });
+
+  it('the database refuses a negative shelf and a negative batch', async () => {
+    const shelfError = await owner.stockItem
+      .updateMany({
+        where: { tenantId: tenantA, productId: panadol },
+        data: { quantity: '-1.000' },
+      })
+      .then(() => null)
+      .catch((error: Error) => error);
+    expect(shelfError).not.toBeNull();
+    expect(shelfError!.message).toMatch(/stock_item_quantity_not_negative|check constraint/);
+
+    const product = await owner.product.create({
+      data: {
+        tenantId: tenantA,
+        name: `Negative batch ${suffix}`,
+        unit: 'box',
+        sellPrice: '3.0000',
+      },
+    });
+    const batch = await owner.stockBatch.create({
+      data: {
+        tenantId: tenantA,
+        branchId: branchA,
+        productId: product.id,
+        batchNumber: 'NEG',
+        quantity: '1.000',
+      },
+    });
+
+    const batchError = await owner.stockBatch
+      .update({ where: { id: batch.id }, data: { quantity: '-1.000' } })
+      .then(() => null)
+      .catch((error: Error) => error);
+    expect(batchError).not.toBeNull();
+    expect(batchError!.message).toMatch(/stock_batch_quantity_not_negative|check constraint/);
+  });
+
   it('refuses a batch that is not this product at this branch', async () => {
     const product = await owner.product.create({
       data: {

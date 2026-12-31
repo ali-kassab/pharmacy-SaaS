@@ -6193,3 +6193,70 @@ no route change, no new field on a response.
 
 **Next task:** refuse a batch count that would take the shelf total below zero, with a message naming the batch and the
 shelf, and add the database check that makes the negative row impossible.
+
+## Cycle 82: 31 December 2026, 08:15-08:40 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-081, a count cannot take the shelf below zero, and the database refuses a negative row
+
+**Why this task.** Cycle 81 left a named hole: a batch count moves the shelf by the difference between what the batch
+holds and what was counted, and when the batch books hold more than the shelf does, that difference takes the shelf below
+zero. Nothing refused it, and no database check stopped the row either, so a count could write a shelf that cannot exist.
+This closes it on both sides: the count says which numbers disagree, and the database makes the negative row impossible
+whatever the code does.
+
+**Scope completed:** a batch count computes the shelf it would leave behind, and if that number is negative it refuses
+with `409` and a message naming the batch, the quantity counted, the shelf it would leave, what the batch holds and what
+the shelf holds. Nothing is written, because the refusal happens before the batch row, the shelf row and the movement.
+A migration adds `CHECK ("quantity" >= 0)` to `stock_item` and to `stock_batch`, so a negative shelf or a negative batch
+cannot be stored by any path. The whole-product path needs no refusal of its own: it sets the shelf to the counted
+quantity, which the validator already refuses below zero.
+
+**Files changed:**
+
+- `src/stock/stock-takes.service.ts`: the projected shelf in the batch path and the refusal naming both numbers.
+- `prisma/migrations/20261231081500_stock_not_negative/migration.sql`: the two checks.
+- `test/integration/stock-takes-module.spec.ts`: a batch count refused for a negative shelf with nothing written, and the
+  database refusing a negative shelf and a negative batch.
+- `docs/data-model.md`: the two quantity columns say they are never negative, and the stocktake row says what a count
+  refuses.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                   | Result                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------- |
+| The refusal names the numbers           | `409`, `would leave the shelf at -2.000`, `the batch holds 5.000 and the shelf holds 3.000` |
+| Nothing is written                      | No take, the shelf still `3.000`, the batch still `5.000`                                   |
+| The database refuses a negative shelf   | The write fails with `stock_item_quantity_not_negative`                                     |
+| The database refuses a negative batch   | The write fails with `stock_batch_quantity_not_negative`                                    |
+| A count that stays at zero still passes | The earlier batch cases pass unchanged                                                      |
+| A whole-shelf count still works         | The earlier shelf cases pass unchanged                                                      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 40 suites, 434 tests passed |
+| `npm run test:integration` | 45 suites, 403 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method, one migration with two checks, one test file, one document and this
+entry. No schema change beyond the two checks, no route change, no response change.
+
+**Blockers / risks:**
+
+1. **The shelf is still not guaranteed to equal the sum of its batches.** The count now refuses the case that would
+   prove the books disagree in the worst direction, but nothing keeps the two in step between counts. A periodic
+   reconciliation report would be the honest way to see it.
+2. **The negative-shelf refusal only covers a count.** Any future path that decrements the shelf without checking first
+   now gets a database error rather than a message, which is safer than a bad row but is not a good answer for a
+   counter. Sales and transfers check before they write.
+3. **Unbatched stock stays invisible to a batch count**, unchanged since cycle 80.
+
+**Next task:** an inventory reconciliation report, a branch's shelf against the sum of its batches, so the disagreement
+this cycle refuses at the counter becomes something a pharmacist can see and fix by counting.

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE } from '../common/date-window';
 import { localDateText } from '../common/zoned-time';
@@ -140,6 +140,16 @@ export class StockTakesService {
             });
           } else {
             // One batch was counted: the batch is set to what was counted and the shelf total moves by the difference.
+            // The shelf can never end below zero: a batch whose books hold more than the shelf does would otherwise
+            // write a shelf that cannot exist, so the count is refused and names both numbers instead.
+            const shelf = item ? item.quantity : new Prisma.Decimal(0);
+            const shelfAfter = shelf.plus(difference);
+            if (shelfAfter.isNegative()) {
+              throw new ConflictException(
+                `Counting batch ${batchNumber} at ${countedQuantity.toFixed(3)} would leave the shelf at ${shelfAfter.toFixed(3)}: the batch holds ${systemQuantity.toFixed(3)} and the shelf holds ${shelf.toFixed(3)}`,
+              );
+            }
+
             await tx.stockBatch.updateMany({
               where: { id: line.batchId, tenantId, branchId },
               data: { quantity: countedQuantity },
