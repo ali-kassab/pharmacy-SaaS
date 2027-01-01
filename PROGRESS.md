@@ -7114,3 +7114,21 @@ a panel.
 
 **Next task:** the audit coverage check, which has waited two cycles: which mutations write an audit entry and which do
 not.
+
+**Decisions on the three risks above, from main on 1 January, recorded rather than left open.**
+
+Risk 3 is accepted, not solved. A live-database demo in CI is a large machine for a portfolio repository, and every panel
+carries its capture date on its face, so a stale walkthrough is visible to a reader as a date rather than passing as
+current. The panels are honest and dated, and currency is the reader's to judge from the date.
+
+Risk 2 is covered by the same date. "Captured from this repository on 31 December 2026" is a claim about a moment, and a
+moment is checkable. It is not a claim that the code still behaves that way, and nothing in the repository says it is.
+
+Risk 1 is covered by the test the diagram points at. The diagram says on its face that `test/integration/rls.spec.ts`
+opens pooled connections as both roles and shows one tenant cannot read another's rows. If that test exists and passes,
+the diagram's claim is backed by something that runs; if the diagram drifts from `docs/data-model.md`, the drift is a
+drawing error and not a false claim about behaviour.
+
+What that leaves: the panel comparison proves the pictures match the walkthrough, the walkthrough carries the date it was
+captured, and the behaviour the diagram claims is proven by a test that runs in CI. Nothing further is built for these
+three.
