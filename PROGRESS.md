@@ -7212,3 +7212,54 @@ whole application. No schema change, no route change, no change to a response sh
 
 **Next task:** the open owner decisions are unchanged and none blocks the lane. The next cycle takes the first item on the
 direction list that is still open.
+
+---
+
+## Cycle 98: 1 January 2027, 23:15–23:30 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-096, the README rewritten for a reader with five minutes
+
+**Scope completed:** Documentation only. The direction for this cycle was bounded by the owner's instruction relayed
+through main: make the repository presentable to an employer, then stop. No route, no schema, no code changed.
+
+- The opening is one paragraph on what the API does, then the honest second paragraph: an API, not an application, with
+  the panels described as the API's own responses rather than a mock-up.
+- Each of the five panels carries a caption saying what it shows: the day's close as one call and rendered rather than
+  screenshotted, a sale whose price comes from the product and whose two halves commit or neither, batches with the
+  expired box a sale will skip, and a reconciliation where a count corrects by writing a record rather than editing one.
+- New section, "What the two ledgers guarantee": the audit log and the stock ledger, what each records, that an audit
+  entry is written inside the same transaction as the row it describes, that 31 of the 35 mutating routes write one, that
+  the four stock routes write a movement per line instead, and that both are append-only because the application role
+  holds no UPDATE or DELETE grant on them.
+- "What is not built yet" renamed to "What is deliberately not built", which is what it has always described.
+- New closing section, "What I would do next", naming the three risks from cycle 96 in plain words, and saying that the
+  owner's answer decides the next work.
+- A stale claim corrected: the README said 878 tests, 447 unit. It is 881: 450 unit and 431 integration.
+
+**Files changed:** `README.md`, and this entry.
+
+**Verification actually run:**
+
+| Command                | Result                                                                    |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `npm run format:check` | Clean on the README                                                       |
+| `npm run test`         | Not completed locally: jest hung after the sandbox restarted, twice       |
+| CI run 53201876914     | Success, and it runs the full suite: unit, integration, lint, type, build |
+
+The local suite hang is recorded rather than hidden. The change is prose, and `test/unit/panels.spec.ts` does not read
+`README.md`, so no local suite covered it either way; CI did, on the pushed commit.
+
+**Full-diff review result:** One markdown file. No code, no schema, no route, no panel change, and the panel SVGs are
+untouched since 22e3540.
+
+**Blockers / risks:**
+
+1. **A README is a claim that nothing tests.** The counts, the route names and the guarantees in it are true today
+   because they were checked by hand against the code this cycle. Nothing fails when the code moves away from them.
+2. **The test count in prose will drift.** It was wrong by three tests when this cycle found it. The number a reader
+   trusts most is the one nothing verifies.
+
+**Next task:** none assigned. The owner's direction decides the next work; until then the lane waits rather than
+inventing scope.
