@@ -6732,3 +6732,68 @@ change, no migration, no change to an existing route.
 
 **Next task:** the sweep of fixed dates across the remaining integration suites, so the same midnight fault cannot come
 back in a suite nobody is watching.
+
+## Cycle 90: 1 January 2027, 05:15-05:45 EET
+
+**Phase:** 1, Tests
+
+**Task ID and title:** T-089, the date sweep: a test asks the clock the way the application does
+
+**Why this task.** Cycle 89 found a suite that failed at midnight because its window ended on a date written into the
+test. Before that, cycle 80 fixed an expense test dated a day earlier than the close it read. Two failures of one kind in
+ten cycles means the fault is in how tests ask for the date, not in the two tests. This cycle looks at every date in the
+integration suites and separates the ones that are wrong from the ones that only look wrong.
+
+**Scope completed:** a helper, `test/integration/support/dates.ts`, returns today in the display time zone by calling
+the application's own `localDateText`, and three places that computed today as `new Date().toISOString().slice(0, 10)`
+now use it. That expression is UTC, so between midnight and two in the morning in Cairo it names yesterday, and those
+three checks failed for two hours out of every twenty four and passed the rest of the time.
+
+The sweep also sorted the fixed dates into two kinds. Most are consistent pairs, a fixture dated 10 December read through
+a window that ends 31 December: they are stable whatever today is, and changing them would weaken tests that are
+deliberately about a closed period. They are left alone. The ones that were wrong are the ones where the data is made
+when the suite runs and the window or the day is fixed in the past, and those are now relative to the clock.
+
+**Files changed:**
+
+- `test/integration/support/dates.ts`: today in the display time zone.
+- `test/integration/reports-day-close.spec.ts`, `test/integration/stock-ledger-module.spec.ts`: the helper instead of a
+  UTC date.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                           | Result                                                         |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| The day-close suite reads today as the app does | 2 uses replaced, suite passes                                  |
+| The ledger suite reads today as the app does    | 1 use replaced, suite passes                                   |
+| No UTC date is left in a window                 | No `toISOString().slice(0, 10)` remains in a query or a day    |
+| The consistent fixture and window pairs stay    | `reports-purchases` and `reports-supplier-statement` unchanged |
+| The whole suite is green                        | 42 unit suites, 48 integration suites                          |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 426 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One new test helper, two specs and this entry. No application code, no route, no schema.
+
+**Blockers / risks:**
+
+1. **Nothing stops the next test writing a fixed date.** The helper makes the right way easy and the notes say why, but
+   a new suite can still date a fixture in the past and read it through a default window. A rule in the conventions
+   document would be the guard, and it is not written yet.
+2. **The consistent pairs will rot slowly.** A test that reads December 2026 will keep passing, and in a year it will be
+   describing a period no reader remembers. That is a documentation problem rather than a fault.
+3. **The two-hour window is only covered by reasoning.** No test proves the helper returns the display-zone date between
+   midnight and two, because the suite does not run at that hour on purpose. The helper is one function, and the next
+   time a cycle runs after midnight it exercises it.
+
+**Next task:** the employees and permissions module continues: a member's activity history, read from the audit log, so a
+pharmacy can see what a person did.

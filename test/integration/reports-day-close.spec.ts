@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { requireDatabaseUrl } from './support/app-role';
+import { today as todayInDisplayZone } from './support/dates';
 
 /**
  * A branch's day close through the API: what the day took, what was voided while the till was open, and how much the
@@ -123,7 +124,7 @@ describe('branch day close (integration)', () => {
   });
 
   it('gathers the day: takings, voids and shelf movements', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInDisplayZone();
     const response = await call(`/reports/branches/${branchA}/day-close`);
 
     expect(response.status).toBe(200);
@@ -221,7 +222,7 @@ describe('branch day close (integration)', () => {
   });
 
   it('counts a shift inside the day, and the close reports every count of the day', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInDisplayZone();
 
     const shift = await request(app.getHttpServer())
       .post(`/reports/branches/${branchA}/cash-counts`)

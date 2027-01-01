@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { requireDatabaseUrl } from './support/app-role';
+import { today as todayInDisplayZone } from './support/dates';
 
 /**
  * A product's stock ledger through the API: the movements in date order, the quantity after each, and the figures
@@ -154,7 +155,7 @@ describe('stock ledger (integration)', () => {
   });
 
   it('opens at what the shelf held when the window starts', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInDisplayZone();
     const response = await call(
       `/branches/${branchA}/stock/ledger?productId=${panadol}&from=${today}&to=${today}`,
     );
