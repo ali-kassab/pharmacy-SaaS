@@ -166,9 +166,10 @@ model and is empty, so a role records what a person is in this pharmacy and gran
 
 ## Audit
 
-| Method | Path                           | Takes         | Returns                                    |
-| ------ | ------------------------------ | ------------- | ------------------------------------------ |
-| GET    | `/audit/:entityType/:entityId` | window, limit | What happened to that record, newest first |
+| Method | Path                           | Takes         | Returns                                       |
+| ------ | ------------------------------ | ------------- | --------------------------------------------- |
+| GET    | `/audit/:entityType/:entityId` | window, limit | What happened to that record, newest first    |
+| GET    | `/audit/actions`               | none          | Every action the log can hold, with its words |
 
 ## What these routes do not cover yet
 

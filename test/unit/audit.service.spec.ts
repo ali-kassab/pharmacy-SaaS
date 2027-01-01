@@ -12,8 +12,8 @@ describe('AuditService', () => {
 
     const result = await service.record({
       tenantId: 'tenant-1',
-      action: 'membership.created',
-      entityType: 'membership',
+      action: 'staff.assign',
+      entityType: 'membership_branch',
       entityId: 'membership-1',
       actorUserId: 'user-1',
       branchId: 'branch-1',
@@ -26,8 +26,8 @@ describe('AuditService', () => {
         tenantId: 'tenant-1',
         actorUserId: 'user-1',
         branchId: 'branch-1',
-        action: 'membership.created',
-        entityType: 'membership',
+        action: 'staff.assign',
+        entityType: 'membership_branch',
         entityId: 'membership-1',
         metadata: { role: 'Owner' },
       },
@@ -41,8 +41,8 @@ describe('AuditService', () => {
 
     await service.record({
       tenantId: 'tenant-1',
-      action: 'tenant.suspended',
-      entityType: 'business_tenant',
+      action: 'branch.updated',
+      entityType: 'branch',
       entityId: 'tenant-1',
     });
 
@@ -51,8 +51,8 @@ describe('AuditService', () => {
         tenantId: 'tenant-1',
         actorUserId: null,
         branchId: null,
-        action: 'tenant.suspended',
-        entityType: 'business_tenant',
+        action: 'branch.updated',
+        entityType: 'branch',
         entityId: 'tenant-1',
         metadata: undefined,
       },

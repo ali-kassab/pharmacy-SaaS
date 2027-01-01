@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditAction } from './audit-actions';
 
 /**
  * One audit entry. The caller supplies the tenant and the actor: this service does not
@@ -8,7 +9,8 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 export interface AuditEntry {
   tenantId: string;
-  action: string;
+  /** One of the actions in `audit-actions.ts`; a name outside that list does not compile. */
+  action: AuditAction;
   entityType: string;
   entityId: string;
   actorUserId?: string | null;

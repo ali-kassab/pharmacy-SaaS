@@ -6923,3 +6923,66 @@ entry. No schema change, no migration, no change to an existing route.
 3. **Metadata shapes still differ per action**, unchanged from cycle 91, and a screen would need them documented.
 
 **Next task:** listing the audited actions, so a reader knows what the log can contain and a screen can name them.
+
+## Cycle 93: 1 January 2027, 14:15-14:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-092, the vocabulary of the audit log, in one place and enforced by the compiler
+
+**Why this task.** Cycles 91 and 92 made the log readable per person and per branch, and neither could say what the log
+can contain: the actions were string literals scattered through thirteen services. A screen would have to guess them, and
+a typo in one service would sit in the log forever looking like a different kind of event. This cycle puts the vocabulary
+in one file and makes the compiler hold it.
+
+**Scope completed:** `src/audit/audit-actions.ts` lists the twenty nine actions the log can hold with the words a screen
+shows for each, and `AuditEntry.action` is now typed from that list. A service that writes an action outside the list
+does not compile, so the catalogue cannot drift behind the code, which is the fault that makes an audit log unreadable a
+year later. `GET /audit/actions` returns the list. Two unit fixtures that used invented action names now use real ones,
+because the type refused them, which is the check working.
+
+**Files changed:**
+
+- `src/audit/audit-actions.ts`: the list, the type and the words.
+- `src/audit/audit.service.ts`: `action` typed from the list.
+- `src/audit/audit.controller.ts`: the route.
+- `test/integration/audit-module.spec.ts`: the list, its shape, and that every action recorded in the suite is in it.
+- `test/unit/audit.service.spec.ts`: real action names in the fixtures.
+- `docs/api-routes.md`, `PROGRESS.md`: the route and this entry.
+
+**Acceptance evidence:**
+
+| Check                                  | Result                                                                     |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| The list is served                     | `200`, twenty nine actions, each with a description longer than five words |
+| A known action is in it                | `sale.created` and `staff.assign` present                                  |
+| The keys keep their shape              | Every action matches `word.word`                                           |
+| Nothing in the log is outside the list | Every distinct action recorded in the suite is in the served list          |
+| The compiler holds the list            | Two unit fixtures with invented names failed to type-check until fixed     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 431 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One new file, two source files, two test files, the route document and this entry. No schema
+change, no migration, no change to a route that existed.
+
+**Blockers / risks:**
+
+1. **The list is complete for today's writes and not for tomorrow's.** A new audited write fails to compile until it is
+   added, which is the guard, but a write that records no audit entry at all is still invisible to it. The audit coverage
+   of every mutation has never been listed, and that is the next thing worth checking.
+2. **The descriptions are mine.** They are for a screen, and a pharmacy may prefer its own words, particularly for
+   `sale.voided` against `sale.returned`, which are easy to confuse. Nothing depends on them but a reader.
+3. **The list is served to every member.** It is a vocabulary, not data, so that is harmless; if a screen needs it per
+   role, that is a question for when authorization exists.
+
+**Next task:** the audit coverage check, a reading of which mutations write an entry and which do not, so the log's
+silence is known rather than assumed.

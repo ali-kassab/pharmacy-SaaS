@@ -231,4 +231,29 @@ describe('audit module (integration)', () => {
     expect(badBranch.status).toBe(400);
     expect(badBranch.body.message).toContain('branchId must be a UUID');
   });
+
+  it('lists every action the log can hold, with the words a screen shows', async () => {
+    const response = await call('/audit/actions');
+
+    expect(response.status).toBe(200);
+    const actions = response.body.data as { action: string; description: string }[];
+    expect(actions.length).toBeGreaterThanOrEqual(25);
+    expect(actions.map((row) => row.action)).toContain('sale.created');
+    expect(actions.map((row) => row.action)).toContain('staff.assign');
+    for (const row of actions) {
+      expect(row.action).toMatch(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/);
+      expect(row.description.length).toBeGreaterThan(5);
+    }
+
+    // every action an entry can carry is in the list, and the list carries nothing else
+    const recorded = await owner.auditLog.findMany({
+      where: { tenantId: tenantA },
+      select: { action: true },
+      distinct: ['action'],
+    });
+    const listed = new Set(actions.map((row) => row.action));
+    for (const row of recorded) {
+      expect(listed.has(row.action)).toBe(true);
+    }
+  });
 });

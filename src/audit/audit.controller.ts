@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
+import { AuditActionView, auditActionCatalogue } from './audit-actions';
 import { AuditEntryView, AuditQueryService, BranchActivityView } from './audit-query.service';
 
 /** The recorded history of one record, newest first. */
@@ -15,6 +16,12 @@ export class AuditController {
       throw new Error('Tenant context missing after the guard');
     }
     return context;
+  }
+
+  /** Every action the log can hold, with the words a screen shows for it. */
+  @Get('actions')
+  actions(): { data: AuditActionView[] } {
+    return { data: auditActionCatalogue() };
   }
 
   @Get(':entityType/:entityId')
