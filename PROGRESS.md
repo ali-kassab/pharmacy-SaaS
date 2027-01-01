@@ -7053,3 +7053,64 @@ rewrite of the pushed one.
 
 **Next task:** the audit coverage check, which was held for this, and then a CI check that the panels match the
 walkthrough.
+
+## Cycle 95: 1 January 2027, 17:15-17:45 EET
+
+**Phase:** 1, Tests
+
+**Task ID and title:** T-094, a panel that no longer matches the walkthrough fails the build
+
+**Why this task.** The panels in the README are drawn from captured responses, and nothing checked that they still matched
+them. A picture that silently goes stale is worse than no picture, because it is believed: a reader sees a drawer number
+that the code no longer produces and has no way to know. Main named this before the next feature, and it is right.
+
+**Scope completed:** the renderer takes `--demo <path>` and `--out <dir>`, so it can be run into a temporary directory
+without touching the repository. A new unit suite runs it that way and compares each of the four panels byte for byte with
+the committed file, failing with the panel's name when they differ. A second check runs the renderer against a walkthrough
+with one captured response removed and expects it to refuse, so the guard that makes a panel impossible to invent is
+itself tested.
+
+The check was proved by breaking a panel on purpose: one newline appended to `sale.svg` failed the suite, and restoring the
+file passed it. A test that passes trivially is not a check.
+
+**Files changed:**
+
+- `scripts/render-panels.mjs`: the two arguments, so the renderer can be run without writing to the repository.
+- `test/unit/panels.spec.ts`: the comparison and the refusal.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                   | Result                                                    |
+| --------------------------------------- | --------------------------------------------------------- |
+| The panels match the walkthrough        | Four of four byte for byte                                |
+| A stale panel fails the build           | One newline appended to `sale.svg` failed the suite       |
+| Restoring it passes                     | Two of two                                                |
+| A missing response is refused           | The renderer exits non-zero when a captured block is gone |
+| The renderer writes nothing to the repo | It ran into a temporary directory                         |
+
+**Commands executed and exact results:**
+
+| Command                    | Result                                                         |
+| -------------------------- | -------------------------------------------------------------- |
+| `npm run test`             | 43 suites, 449 tests passed                                    |
+| `npm run test:integration` | Run by CI on this commit; see the run reported with this cycle |
+| `npm run lint`             | Clean                                                          |
+| `npm run typecheck`        | Clean                                                          |
+| `npm run format:check`     | Clean                                                          |
+| `npm run build`            | Clean                                                          |
+
+**Full-diff review result:** One script and one test file, plus this entry. No application code, no schema, no change to
+a panel.
+
+**Blockers / risks:**
+
+1. **The tenancy diagram is not covered.** It is drawn by hand, so no capture can be compared against it. It can drift
+   from `docs/data-model.md` and only a reader would notice.
+2. **The check reads the repository, not the API.** It proves the panels match the walkthrough, not that the walkthrough
+   matches the code. A response that changes while `docs/demo.md` keeps the old one passes this check and misleads.
+3. **Re-running the walkthrough still needs a human.** Nothing regenerates `docs/demo.md`; that is the remaining gap
+   between "the pictures are honest" and "the pictures are current".
+
+**Next task:** the audit coverage check, which has waited two cycles: which mutations write an audit entry and which do
+not.

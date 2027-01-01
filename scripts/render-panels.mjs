@@ -8,8 +8,17 @@
  *   node scripts/render-panels.mjs
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const demo = readFileSync('docs/demo.md', 'utf8');
+/** `--demo <path>` and `--out <dir>` exist so the suite can run this into a temporary directory and compare. */
+function argument(name, fallback) {
+  const index = process.argv.indexOf(`--${name}`);
+  return index === -1 || index + 1 >= process.argv.length ? fallback : process.argv[index + 1];
+}
+
+const demoPath = argument('demo', 'docs/demo.md');
+const outDir = argument('out', 'docs/panels');
+const demo = readFileSync(resolve(demoPath), 'utf8');
 
 /** Pulls every fenced json block out of the walkthrough, in order, with the heading it sits under. */
 function blocks() {
@@ -129,7 +138,7 @@ function escapeXml(text) {
     .replace(/"/g, '&quot;');
 }
 
-mkdirSync('docs/panels', { recursive: true });
+mkdirSync(resolve(outDir), { recursive: true });
 
 for (const panel of PANELS) {
   const lines = panel.lines();
@@ -166,6 +175,6 @@ for (const panel of PANELS) {
 </svg>
 `;
 
-  writeFileSync(`docs/panels/${panel.file}`, svg);
+  writeFileSync(resolve(outDir, panel.file), svg);
   console.log(`docs/panels/${panel.file}`, `${WIDTH}x${height}`, lines.length, 'lines');
 }
