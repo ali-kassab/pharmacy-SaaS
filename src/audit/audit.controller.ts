@@ -1,7 +1,7 @@
-import { Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
-import { TenantContext } from '../tenant/tenant-context';
+import { BadRequestException, Controller, Get, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { AuditEntryView, AuditQueryService } from './audit-query.service';
+import { AuditEntryView, AuditQueryService, BranchActivityView } from './audit-query.service';
 
 /** The recorded history of one record, newest first. */
 @Controller('audit')
@@ -27,5 +27,32 @@ export class AuditController {
     return {
       data: await this.audit.forEntity(this.context(request).tenantId, entityType, entityId, query),
     };
+  }
+}
+
+/** What happened at one branch, newest first, with an optional person or action to narrow it. */
+@Controller('branches/:branchId/activity')
+@UseGuards(TenantContextGuard)
+export class BranchActivityController {
+  constructor(private readonly audit: AuditQueryService) {}
+
+  private context(request: RequestWithTenantContext): TenantContext {
+    const context = request.tenantContext;
+    if (!context) {
+      throw new Error('Tenant context missing after the guard');
+    }
+    return context;
+  }
+
+  @Get()
+  async forBranch(
+    @Req() request: RequestWithTenantContext,
+    @Param('branchId') branchId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: BranchActivityView }> {
+    if (!isUuid(branchId)) {
+      throw new BadRequestException(['branchId must be a UUID']);
+    }
+    return { data: await this.audit.forBranch(this.context(request).tenantId, branchId, query) };
   }
 }

@@ -6860,3 +6860,66 @@ change, no migration, no change to an existing route.
 
 **Next task:** a branch's activity, the same reading filtered by branch, which is the other half of the question a
 manager asks.
+
+## Cycle 92: 1 January 2027, 11:15-11:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-091, what happened at one branch, read from the audit log
+
+**Why this task.** Cycle 91 made one member's activity readable. The other half of the question a manager asks is what
+happened at their branch, and the audit log records the branch on every entry that has one. Without this reading, a branch
+manager had to read record by record.
+
+**Scope completed:** `GET /branches/:branchId/activity` returns what happened at one branch, newest first, over an
+optional window and with a page size up to 200. Two optional filters narrow it: `actorUserId` for one person and `action`
+for one kind of action, which are the two questions asked next. The response names the branch and says whether the
+window held more than the page shows. A branch of another pharmacy is `404`, a branch id that is not a UUID is `400`, a
+malformed `actorUserId` or `action` is `400`.
+
+**Files changed:**
+
+- `src/audit/audit-query.dto.ts`: the branch activity query, its window, page and two filters.
+- `src/audit/audit-query.service.ts`: the reading and its branch check.
+- `src/audit/audit.controller.ts`, `src/audit/audit.module.ts`: the route and its wiring.
+- `test/integration/audit-module.spec.ts`: two assignments at two branches, the branch filter, the two narrowing filters,
+  the page, and the refusals.
+- `docs/api-routes.md`, `PROGRESS.md`: the route and this entry.
+
+**Acceptance evidence:**
+
+| Check                            | Result                                                    |
+| -------------------------------- | --------------------------------------------------------- |
+| A branch shows its own activity  | One entry, `staff.assign`, carrying that branch id        |
+| Another branch shows its own     | One entry, not the first branch's                         |
+| Narrowed by person               | The actor's id returns one, a colleague's id returns none |
+| Narrowed by action               | `staff.assign` returns one, `role.create` returns none    |
+| The page says whether it cut     | `limit=1` with one entry reports `truncated false`        |
+| A branch of another pharmacy     | `404`                                                     |
+| A bad branch id, actor or action | `400` with the reason                                     |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 430 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** Two source files, one controller and its wiring, one test file, the route document and this
+entry. No schema change, no migration, no change to an existing route.
+
+**Blockers / risks:**
+
+1. **An entry with no branch is invisible here.** Writes that are not about a branch, such as creating a role or a
+   product, record no branch, so a branch's activity shows only what was done at that branch. That is correct and it
+   means the two readings, per branch and per person, do not add up to the whole log.
+2. **The two readings now duplicate their shape.** A member's activity and a branch's activity are the same page in two
+   services. That is a small amount of duplication today and a candidate for one shared reading if a third filter
+   arrives.
+3. **Metadata shapes still differ per action**, unchanged from cycle 91, and a screen would need them documented.
+
+**Next task:** listing the audited actions, so a reader knows what the log can contain and a screen can name them.

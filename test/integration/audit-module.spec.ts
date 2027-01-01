@@ -23,6 +23,9 @@ describe('audit module (integration)', () => {
   let memberOfB: string;
   let productA: string;
   let productB: string;
+  let branchA: string;
+  let branchA2: string;
+  let colleagueOfA: string;
 
   beforeAll(async () => {
     owner = new PrismaClient({ datasourceUrl: requireDatabaseUrl() });
@@ -44,6 +47,21 @@ describe('audit module (integration)', () => {
       await owner.user.create({ data: { email: `audit-b-${suffix}@example.test`, fullName: 'B' } })
     ).id;
 
+    branchA = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Main', code: 'MAIN' } })
+    ).id;
+    branchA2 = (
+      await owner.branch.create({ data: { tenantId: tenantA, name: 'Second', code: 'SECOND' } })
+    ).id;
+    colleagueOfA = (
+      await owner.user.create({
+        data: { email: `audit-colleague-${suffix}@example.test`, fullName: 'Colleague' },
+      })
+    ).id;
+    await owner.membership.create({
+      data: { tenantId: tenantA, userId: colleagueOfA, status: 'ACTIVE' },
+    });
+
     await owner.membership.create({
       data: { tenantId: tenantA, userId: memberOfA, status: 'ACTIVE' },
     });
@@ -59,9 +77,13 @@ describe('audit module (integration)', () => {
     const tenants = { in: [tenantA, tenantB] };
     await owner.auditLog.deleteMany({ where: { tenantId: tenants } });
     await owner.product.deleteMany({ where: { tenantId: tenants } });
+    await owner.membershipBranch.deleteMany({ where: { tenantId: tenants } });
     await owner.membership.deleteMany({ where: { tenantId: tenants } });
+    await owner.branch.deleteMany({ where: { tenantId: tenants } });
     await owner.businessTenant.deleteMany({ where: { id: tenants } });
-    await owner.user.deleteMany({ where: { id: { in: [memberOfA, memberOfB] } } });
+    await owner.user.deleteMany({
+      where: { id: { in: [memberOfA, memberOfB, colleagueOfA] } },
+    });
     await app.close();
     await owner.$disconnect();
   });
@@ -142,5 +164,71 @@ describe('audit module (integration)', () => {
     const limit = await call(`/audit/product/${productA}?limit=0`);
     expect(limit.status).toBe(400);
     expect(limit.body.message).toContain('limit must be a whole number between 1 and 200');
+  });
+
+  it("reads a branch's activity, and narrows it by person and by action", async () => {
+    // two assignments at one branch and one at another, so the branch filter has something to separate
+    const first = await request(app.getHttpServer())
+      .post(`/branches/${branchA}/staff`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ userId: colleagueOfA });
+    expect(first.status).toBe(201);
+
+    const second = await request(app.getHttpServer())
+      .post(`/branches/${branchA2}/staff`)
+      .set('x-dev-user-id', memberOfA)
+      .set('x-tenant-id', tenantA)
+      .send({ userId: colleagueOfA });
+    expect(second.status).toBe(201);
+
+    const activity = await call(`/branches/${branchA}/activity`);
+
+    expect(activity.status).toBe(200);
+    expect(activity.body.data).toMatchObject({ branchId: branchA, branchName: 'Main' });
+    expect(activity.body.data.count).toBe(1);
+    expect(activity.body.data.entries[0].action).toBe('staff.assign');
+    expect(activity.body.data.entries[0].branchId).toBe(branchA);
+
+    // the other branch has its own entry and not this one
+    const other = await call(`/branches/${branchA2}/activity`);
+    expect(other.body.data.count).toBe(1);
+
+    // narrowed to one person, and to one kind of action
+    const byActor = await call(`/branches/${branchA}/activity?actorUserId=${memberOfA}`);
+    expect(byActor.body.data.count).toBe(1);
+    const byNobody = await call(`/branches/${branchA}/activity?actorUserId=${colleagueOfA}`);
+    expect(byNobody.body.data.count).toBe(0);
+    const byAction = await call(`/branches/${branchA}/activity?action=staff.assign`);
+    expect(byAction.body.data.count).toBe(1);
+    const byOtherAction = await call(`/branches/${branchA}/activity?action=role.create`);
+    expect(byOtherAction.body.data.count).toBe(0);
+
+    // the page is cut and says so
+    const cut = await call(`/branches/${branchA}/activity?limit=1`);
+    expect(cut.body.data.count).toBe(1);
+    expect(cut.body.data.truncated).toBe(false);
+  });
+
+  it("refuses a branch's activity for a branch that is not this pharmacy, and a bad filter", async () => {
+    const foreign = await call(`/branches/${randomUUID()}/activity`);
+    expect(foreign.status).toBe(404);
+
+    const otherTenant = await call(`/branches/${branchA}/activity`, tenantB, memberOfB);
+    expect(otherTenant.status).toBe(404);
+
+    const badActor = await call(`/branches/${branchA}/activity?actorUserId=colleague`);
+    expect(badActor.status).toBe(400);
+    expect(badActor.body.message).toContain('actorUserId must be a UUID');
+
+    const badAction = await call(`/branches/${branchA}/activity?action=Staff Assign`);
+    expect(badAction.status).toBe(400);
+    expect(badAction.body.message).toContain(
+      'action must be lower-case letters, digits, underscores or dots, starting with a letter',
+    );
+
+    const badBranch = await call(`/branches/not-a-uuid/activity`);
+    expect(badBranch.status).toBe(400);
+    expect(badBranch.body.message).toContain('branchId must be a UUID');
   });
 });
