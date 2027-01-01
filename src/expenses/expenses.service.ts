@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { DISPLAY_TIME_ZONE, asQuery, parseDateWindow, parseLimit } from '../common/date-window';
 import { dateColumnDays, localDateText } from '../common/zoned-time';
+import { AuditService } from '../audit/audit.service';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCreateExpense } from './expenses.dto';
 
@@ -33,7 +34,10 @@ export interface ExpenseList {
  */
 @Injectable()
 export class ExpensesService {
-  constructor(private readonly tenantPrisma: TenantPrismaService) {}
+  constructor(
+    private readonly tenantPrisma: TenantPrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   async list(tenantId: string, branchId: string, query: unknown): Promise<ExpenseList> {
     const problems: string[] = [];
@@ -124,6 +128,21 @@ export class ExpensesService {
           createdAt: true,
         },
       });
+
+      // Money leaving the drawer is a sensitive act, so it goes in the audit log as well as the expense row: the
+      // branch's activity reading is where a manager looks for it, and it would not be there otherwise.
+      await this.audit.record(
+        {
+          tenantId,
+          branchId,
+          actorUserId,
+          action: 'expense.recorded',
+          entityType: 'expense',
+          entityId: created.id,
+          metadata: { category: created.category, amount: created.amount.toFixed(2) },
+        },
+        tx,
+      );
 
       return this.toView(created);
     });

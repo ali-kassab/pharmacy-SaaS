@@ -7132,3 +7132,83 @@ drawing error and not a false claim about behaviour.
 What that leaves: the panel comparison proves the pictures match the walkthrough, the walkthrough carries the date it was
 captured, and the behaviour the diagram claims is proven by a test that runs in CI. Nothing further is built for these
 three.
+
+---
+
+## Cycle 96: 1 January 2027, 20:15–20:40 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-095, Audit coverage check: which mutations write an audit entry
+
+**Scope completed:** The check itself, and the two gaps it found closed. Every mutating route in the application was
+listed and read against `src/audit/audit-actions.ts`: 35 mutating routes across 15 controllers, served by 14 services
+that write audit rows through `AuditService.record`. Two money-out paths wrote none, and both are the kind section 9
+cares about most:
+
+1. `POST /branches/:id/expenses` inserted an expense row and nothing else. Money left the drawer and the branch's
+   activity reading did not show it. It now writes `expense.recorded` with the category and the amount, in the same
+   transaction as the expense row.
+2. `POST /reports/branches/:id/cash-counts` inserted a cash count and nothing else. A drawer counted short is exactly
+   the act a manager reads the log for. It now writes `cash_count.recorded` with the day, the counted amount, the
+   expected amount and the difference, in the same transaction.
+
+Everything else was already covered, including the four stock routes (`receive`, `transfer`, `adjust`, `takes`), which
+write a `StockMovement` row per line rather than an audit row: the ledger is the record of a stock change, and an audit
+row beside it would say the same thing twice.
+
+| Route group                     | Routes | Audit entry                                                                    |
+| ------------------------------- | ------ | ------------------------------------------------------------------------------ |
+| Branches, products, customers   | 7      | `branch.*`, `product.*`, `customer.created/updated/credited`                   |
+| Sales                           | 4      | `sale.created`, `sale.payment_recorded`, `sale.returned`, `sale.voided`        |
+| Purchasing                      | 7      | `purchase_order.*`, `purchase_invoice.created`, `purchase_credit_note.created` |
+| Suppliers and supplier payments | 4      | `supplier.*`, `supplier_payment.created/allocated`, `supplier_price_quote.*`   |
+| Staff and roles                 | 5      | `staff.assign/end`, `role.create`, `member.role.grant/revoke`                  |
+| Expenses                        | 1      | `expense.recorded` (added this cycle)                                          |
+| Cash counts                     | 1      | `cash_count.recorded` (added this cycle)                                       |
+| Stock                           | 4      | A `StockMovement` row per line, not an audit row                               |
+
+**Files changed:**
+
+- `src/audit/audit-actions.ts`: two actions added to the catalogue and to the screen descriptions.
+- `src/expenses/expenses.service.ts`: `AuditService` injected, `expense.recorded` written inside the create transaction.
+- `src/expenses/expenses.module.ts`: imports `AuditModule`.
+- `src/reports/reports.service.ts`: `AuditService` injected, `cash_count.recorded` written inside the count transaction.
+- `src/reports/reports.module.ts`: imports `AuditModule`.
+- `test/unit/reports.service.spec.ts`: the service now takes two dependencies, and a new test asserts the audit call and
+  its metadata.
+- `test/integration/expenses-module.spec.ts`, `test/integration/reports-day-close.spec.ts`: each asserts exactly one
+  audit row with the right action, entity, branch and actor.
+- `docs/data-model.md`: the audit row says which mutations reach it.
+- This entry.
+
+**Verification actually run:**
+
+| Command                    | Result                                   |
+| -------------------------- | ---------------------------------------- |
+| `npm run test`             | 43 suites, 450 tests passed              |
+| `npm run test:integration` | 48 suites, 431 tests passed (two halves) |
+| `npm run lint`             | Clean                                    |
+| `npm run typecheck`        | Clean                                    |
+| `npm run format:check`     | Clean                                    |
+| `npm run build`            | Clean                                    |
+
+**Full-diff review result:** Two services gained one audit call each, both inside the transaction that already wrote the
+row they describe, so a failed write leaves neither. Two modules gained `AuditModule` in their imports, which the app
+needs to boot: the same omission broke the staff module once and is now covered by the integration suites that boot the
+whole application. No schema change, no route change, no change to a response shape.
+
+**Blockers / risks:**
+
+1. **Nothing forces a new mutation to be audited.** The coverage is true today because it was read, not because a check
+   enforces it. A new money route can ship with no audit entry and every test still passes. A test that fails when a
+   service with a money-writing method has no `audit.record` call would close it; that is a static check over the source,
+   and it is not built.
+2. **Stock changes are audited as movements, not as audit rows.** That is the design and it is defensible, but the
+   activity reading and the stock ledger are then two places a person must look, not one.
+3. **The catalogue is a list, not a constraint.** `audit_log.action` is a text column, so a service can write an action
+   that is not in `AUDIT_ACTIONS` and the database will take it. `test/integration/audit-module.spec.ts` asserts every
+   recorded action is in the catalogue, which catches it in CI, not in production.
+
+**Next task:** the open owner decisions are unchanged and none blocks the lane. The next cycle takes the first item on the
+direction list that is still open.

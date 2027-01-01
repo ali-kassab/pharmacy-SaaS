@@ -124,6 +124,26 @@ describe('expenses module (integration)', () => {
     expect(list.status).toBe(200);
     expect(list.body.data).toMatchObject({ count: 1, total: '450.00', cashTotal: '450.00' });
     expect(list.body.data.expenses[0].category).toBe('electricity');
+
+    // money leaving the drawer shows on the branch's activity reading, not only on the expense list
+    const audited = await owner.auditLog.findMany({
+      where: { tenantId: tenantA, action: 'expense.recorded' },
+      select: {
+        entityType: true,
+        entityId: true,
+        branchId: true,
+        actorUserId: true,
+        metadata: true,
+      },
+    });
+    expect(audited).toHaveLength(1);
+    expect(audited[0]).toMatchObject({
+      entityType: 'expense',
+      entityId: created.body.data.id,
+      branchId: branchA,
+      actorUserId: memberOfA,
+    });
+    expect(audited[0].metadata).toMatchObject({ category: 'electricity', amount: '450.00' });
   });
 
   it('adds up cash and card apart', async () => {

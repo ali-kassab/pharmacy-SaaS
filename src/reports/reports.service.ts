@@ -8,6 +8,7 @@ import {
   startOfDay,
   startOfNextDay,
 } from '../common/zoned-time';
+import { AuditService } from '../audit/audit.service';
 import { isUuid } from '../tenant/tenant-context';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseCashCount } from './cash-count.dto';
@@ -209,7 +210,10 @@ export interface BranchPerformanceView {
  */
 @Injectable()
 export class ReportsService {
-  constructor(private readonly tenantPrisma: TenantPrismaService) {}
+  constructor(
+    private readonly tenantPrisma: TenantPrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * The whole pharmacy's takings, one row per Cairo day, newest day first.
@@ -1088,6 +1092,24 @@ export class ReportsService {
           createdAt: true,
         },
       });
+
+      await this.audit.record(
+        {
+          tenantId,
+          branchId,
+          actorUserId,
+          action: 'cash_count.recorded',
+          entityType: 'cash_count',
+          entityId: created.id,
+          metadata: {
+            day,
+            counted: created.countedAmount.toFixed(2),
+            expected: created.expectedAmount.toFixed(2),
+            difference: created.difference.toFixed(2),
+          },
+        },
+        tx,
+      );
 
       return this.toCashCountView(created, day);
     });

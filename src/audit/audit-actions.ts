@@ -11,9 +11,11 @@
 export const AUDIT_ACTIONS = [
   'branch.created',
   'branch.updated',
+  'cash_count.recorded',
   'customer.created',
   'customer.updated',
   'customer.credited',
+  'expense.recorded',
   'member.role.grant',
   'member.role.revoke',
   'product.created',
@@ -46,9 +48,11 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 export const AUDIT_ACTION_DESCRIPTIONS: Record<AuditAction, string> = {
   'branch.created': 'A branch was opened',
   'branch.updated': 'A branch was changed',
+  'cash_count.recorded': 'The drawer was counted',
   'customer.created': 'A customer was added',
   'customer.updated': 'A customer was changed',
   'customer.credited': 'A customer was given store credit',
+  'expense.recorded': 'Money was paid out of the branch',
   'member.role.grant': 'A member was given a role',
   'member.role.revoke': 'A role was taken from a member',
   'product.created': 'A product was added',

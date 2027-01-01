@@ -219,6 +219,30 @@ describe('branch day close (integration)', () => {
       expectedAmount: '40.00',
       difference: '-5.00',
     });
+
+    // counting the drawer is a money act, so it goes on the branch's activity reading as well as the cash count row
+    const audited = await owner.auditLog.findMany({
+      where: { tenantId: tenantA, action: 'cash_count.recorded' },
+      select: {
+        entityType: true,
+        entityId: true,
+        branchId: true,
+        actorUserId: true,
+        metadata: true,
+      },
+    });
+    expect(audited).toHaveLength(1);
+    expect(audited[0]).toMatchObject({
+      entityType: 'cash_count',
+      entityId: counted.body.data.id,
+      branchId: branchA,
+      actorUserId: memberOfA,
+    });
+    expect(audited[0].metadata).toMatchObject({
+      counted: '35.00',
+      expected: '40.00',
+      difference: '-5.00',
+    });
   });
 
   it('counts a shift inside the day, and the close reports every count of the day', async () => {

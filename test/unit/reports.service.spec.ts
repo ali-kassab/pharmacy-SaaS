@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { AuditService } from '../../src/audit/audit.service';
 import { ReportsService } from '../../src/reports/reports.service';
 import { TenantPrismaService } from '../../src/tenant/tenant-prisma.service';
 
@@ -11,7 +12,17 @@ function serviceWith(tx: Record<string, unknown>): ReportsService {
   const tenantPrisma = {
     run: jest.fn((_tenantId: string, work: (client: unknown) => unknown) => work(tx)),
   } as unknown as TenantPrismaService;
-  return new ReportsService(tenantPrisma);
+  const audit = { record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+  return new ReportsService(tenantPrisma, audit);
+}
+
+function serviceAndAudit(tx: Record<string, unknown>) {
+  const tenantPrisma = {
+    run: jest.fn((_tenantId: string, work: (client: unknown) => unknown) => work(tx)),
+  } as unknown as TenantPrismaService;
+  const record = jest.fn().mockResolvedValue(undefined);
+  const service = new ReportsService(tenantPrisma, { record } as unknown as AuditService);
+  return { service, record };
 }
 
 function baseTx(overrides: Record<string, unknown> = {}) {
@@ -691,6 +702,33 @@ describe('ReportsService', () => {
       // the Cairo day starts at 22:00 UTC the evening before, so 09:00 is eleven hours into it
       expect(count.periodStart.toISOString()).toBe('2026-12-25T07:00:00.000Z');
       expect(count.periodEnd.toISOString()).toBe('2026-12-25T15:00:00.000Z');
+    });
+
+    it('writes the count to the audit log with what was counted and what was expected', async () => {
+      const { service, record } = serviceAndAudit(
+        closeTx({ expense: { findMany: jest.fn().mockResolvedValue([]) } }),
+      );
+
+      const count = await service.recordCashCount(TENANT, 'user-1', BRANCH, {
+        date: '2026-12-25',
+        countedAmount: '170.00',
+      });
+
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        tenantId: TENANT,
+        branchId: BRANCH,
+        actorUserId: 'user-1',
+        action: 'cash_count.recorded',
+        entityType: 'cash_count',
+        entityId: count.id,
+        metadata: {
+          day: '2026-12-25',
+          counted: '170.00',
+          expected: '180.00',
+          difference: '-10.00',
+        },
+      });
     });
 
     it('reports the latest count with the day', async () => {
