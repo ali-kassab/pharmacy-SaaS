@@ -1,29 +1,38 @@
 # pharmacy-SaaS
 
-A multi-tenant backend for a pharmacy in Egypt: the counter, the stock, the buying and the readings over them, as a
-REST API. NestJS and TypeScript, PostgreSQL with row-level security, Prisma, EGP, Arabic-first.
+A multi-tenant backend for a pharmacy in Egypt: the counter, the stock, the buying, and the readings a pharmacist
+takes off them. One REST API in NestJS and TypeScript, one PostgreSQL database with row-level security, money in EGP
+as decimal, Arabic-first. It does the work of a pharmacy's back office: a sale takes the stock off the shelf in the
+same transaction that records the money, an expired batch is refused rather than sold, a return refunds the way the
+customer paid, a supplier payment says which invoice it settled, and closing the day is one call that adds up the
+tenders, the refunds, the expenses and the cash the drawer should hold.
 
-It is an API, not an application: there is no screen yet. What there is, works: a sale takes the stock off the shelf in
-the same transaction that records the money, a batch that has expired is refused rather than sold, a return refunds the
-way the customer paid, and every reading a pharmacist asks for at closing time is one call.
+It is an API, not an application: there is no screen yet. The five panels below are the API's own responses, rendered
+from the walkthrough in [`docs/demo.md`](docs/demo.md), which is why they show what the software actually returns
+rather than what a mock-up would.
 
 <img src="docs/panels/day-close.svg" alt="The day's close: 70.00 taken in cash, 35.00 refunded, 35.00 expected in the drawer" width="820" />
 
-<sub>The day's close, from the walkthrough in [`docs/demo.md`](docs/demo.md). The real response, rendered, not a screenshot of a running system.</sub>
+<sub>**The day's close.** What the branch took in cash and on card, what it refunded, what it paid out, and the cash the
+drawer should hold at the end. One call, `GET /reports/branches/:id/day-close`. The response is rendered, not a
+screenshot of a running system, and it is the response `docs/demo.md` captured on 31 December 2026.</sub>
 
 <img src="docs/panels/sale.svg" alt="A sale of two boxes for 70.00 EGP, paid cash" width="820" />
 
-<sub>A sale: the price comes from the product, the stock leaves the shelf in the same transaction.</sub>
+<sub>**A sale.** The price comes from the product, never from the request, and the stock leaves the shelf in the same
+transaction that records the money. If either half fails, neither is written.</sub>
 
 <img src="docs/panels/batches.svg" alt="Batches by expiry, with an expired batch flagged" width="820" />
 
-<sub>What is on the shelf, soonest expiry first. The first batch is expired, and a sale will skip it.</sub>
+<sub>**The shelf, soonest expiry first.** The first batch is expired and a sale will skip it rather than sell it. This is
+the reading a pharmacist uses to decide what to return to the supplier.</sub>
 
 <img src="docs/panels/reconciliation.svg" alt="Reconciliation: six products checked, no disagreements" width="820" />
 
-<sub>The shelf against its batches. No disagreements is the good answer, and a count is how a disagreement is fixed.</sub>
+<sub>**The shelf against its batches.** No disagreements is the good answer. When there is one, a count corrects the
+books by writing a record, never by editing the old one.</sub>
 
-878 tests: 447 unit and 431 integration, against a real PostgreSQL.
+881 tests: 450 unit and 431 integration, against a real PostgreSQL.
 
 ## See it work in a minute
 
@@ -72,6 +81,26 @@ shelf against its batches.
 Every route is listed in [`docs/api-routes.md`](docs/api-routes.md), which also says what is not built yet and why.
 `DECISIONS.md` records the decisions behind the counter, `PROGRESS.md` is the handover record: one entry per cycle, what
 changed, the checks and their exact results, and the risks left open.
+
+## What the two ledgers guarantee
+
+Two ledgers carry the history, and both are append-only at the database level: the application role holds no UPDATE or
+DELETE grant on them, so a mistake cannot be quietly rewritten by a bug or by a person.
+
+**The audit log** records who did what, to which record, in which branch, and when: 31 of the 35 mutating routes write
+one, covering every act that touches money or master data, from a sale and its tenders to a supplier payment and the
+invoice it settled, from a drawer count to an expense leaving the branch. Each entry is written inside the same
+transaction as the row it describes, so a failed write leaves neither. `GET /branches/:branchId/activity` is the reading a
+manager uses; the catalogue of actions and their plain-word descriptions is in `src/audit/audit-actions.ts`.
+
+**The stock ledger** records every change to the shelf as a movement, never as an edit to a balance: a sale, a return, a
+transfer, a receipt, an adjustment, a stocktake. The four stock routes write a movement per line rather than an audit
+row, because the ledger already is the record of a stock change. On top of it sit batches with expiry dates, so the same
+movement can say which box left which batch, and a reconciliation that adds the shelf up against its batches.
+
+Money records follow the same rule: a sale, a purchase order, an invoice, a payment, a credit note, an allocation, an
+expense, a customer credit, a cash count and a stocktake all refuse DELETE. A correction is a new record that says what
+it corrects.
 
 ## Requirements
 
@@ -183,13 +212,31 @@ Money is stored and compared as decimal, never as a float: prices at four decima
 three. A `DATE` column is compared as whole days in the display timezone rather than as an instant, because an
 instant truncates to the previous day and shifts every window by one. Both rules are in `docs/data-model.md`.
 
-## What is not built yet
+## What is deliberately not built
 
 Three things the specification names are waiting on a decision rather than on code, and each is named in
 `docs/api-routes.md` with what it is waiting for: receiving a purchase order into batches, customer returns, and
 counter payments. Owner decisions D2 (offline invoice numbering), D3 (the medicine catalogue source) and D4
 (subscription payments) are open in `docs/data-model.md`. Nothing in the API pretends otherwise: a sale records no
 tender, and the day close says so in its own response.
+
+## What I would do next
+
+Three things I know are weak, written down rather than tidied away. They are in `PROGRESS.md` with the cycle that found
+them.
+
+1. **Nothing forces a new mutation to be audited.** The coverage above is true because every route was read and checked,
+   not because anything enforces it. A new money route can ship with no audit entry and every test still passes. The fix
+   is a check over the source that fails when a service with a money-writing method has no audit call; it is not built.
+2. **Stock is audited as movements, not as audit rows.** That is the right design, but it means a person investigating a
+   stock change looks in the ledger while a person investigating anything else looks in the audit log. Two places, and
+   nothing says so except this paragraph.
+3. **The audit catalogue is a list, not a constraint.** `audit_log.action` is a text column, so a service can write an
+   action that is not in `src/audit/audit-actions.ts` and the database will accept it. A test catches it in CI; the
+   database does not catch it in production.
+
+If the owner says what this pharmacy app should become, that decides the next work. Until then these three are the
+honest answer to "what is left".
 
 ## Continuous integration
 
