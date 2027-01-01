@@ -18,7 +18,7 @@
   <text x="28" y="90" class="cmd">GET /branches/:id/stock/batches</text>
   <text x="28" y="112" class="note">The real response, rendered. Not a screenshot of a running system.</text>
   <line x1="20" y1="132" x2="800" y2="132" stroke="#21262d" />
-  <text x="28" y="152" class="mono">batch      expires       qty</text>
+  <text x="28" y="152" class="mono">batch     expires         qty</text>
   <text x="28" y="178" class="mono">PN-2411   2026-11-30   12.000  EXPIRED</text>
   <text x="28" y="204" class="mono">AG-2612   2027-01-31    8.000  </text>
   <text x="28" y="230" class="mono">VT-2703   2027-03-31    6.000  </text>

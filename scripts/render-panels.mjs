@@ -79,7 +79,7 @@ const PANELS = [
             batch.expired ? 'EXPIRED' : ''
           }`,
       );
-      return ['batch      expires       qty', ...rows];
+      return [`${'batch'.padEnd(10)}${'expires'.padEnd(12)}${'qty'.padStart(7)}`, ...rows];
     },
   },
   {

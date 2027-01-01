@@ -7021,7 +7021,7 @@ The README now opens with a sentence, the four panels, and the test count, and c
 | The panels say what they are                 | Each carries "The real response, rendered. Not a screenshot of a running system."                  |
 | They render, not just exist                  | Each was rasterised with a headless browser and inspected by eye                                   |
 | The diagram shows the boundary and the roles | Owner role above the dashed bypass, `pharmacy_app` subject to the policy, two pharmacies inside it |
-| Nothing overlaps or is clipped               | Two layout faults were found by eye and fixed, then re-inspected                                   |
+| Nothing overlaps or is clipped               | Three layout faults were found by eye and fixed, then re-inspected                                 |
 
 **Commands executed and exact results (local, PostgreSQL 17.12):**
 
@@ -7036,6 +7036,11 @@ The README now opens with a sentence, the four panels, and the test count, and c
 | `npm run build`                  | Clean                       |
 
 **Full-diff review result:** One script, five SVG files, the README and this entry. No source, no test, no schema change.
+
+**Correction after the first push.** The batch panel's column headings were spaced with spaces while its rows were padded,
+so the quantity heading sat one character left of its column. It was seen in the render sent to main, the generator was
+fixed, the panel re-rendered and checked again, and the correction is a second commit on the same task rather than a
+rewrite of the pushed one.
 
 **Blockers / risks:**
 
