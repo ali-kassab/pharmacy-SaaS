@@ -7,6 +7,24 @@ It is an API, not an application: there is no screen yet. What there is, works: 
 the same transaction that records the money, a batch that has expired is refused rather than sold, a return refunds the
 way the customer paid, and every reading a pharmacist asks for at closing time is one call.
 
+<img src="docs/panels/day-close.svg" alt="The day's close: 70.00 taken in cash, 35.00 refunded, 35.00 expected in the drawer" width="820" />
+
+<sub>The day's close, from the walkthrough in [`docs/demo.md`](docs/demo.md). The real response, rendered, not a screenshot of a running system.</sub>
+
+<img src="docs/panels/sale.svg" alt="A sale of two boxes for 70.00 EGP, paid cash" width="820" />
+
+<sub>A sale: the price comes from the product, the stock leaves the shelf in the same transaction.</sub>
+
+<img src="docs/panels/batches.svg" alt="Batches by expiry, with an expired batch flagged" width="820" />
+
+<sub>What is on the shelf, soonest expiry first. The first batch is expired, and a sale will skip it.</sub>
+
+<img src="docs/panels/reconciliation.svg" alt="Reconciliation: six products checked, no disagreements" width="820" />
+
+<sub>The shelf against its batches. No disagreements is the good answer, and a count is how a disagreement is fixed.</sub>
+
+878 tests: 447 unit and 431 integration, against a real PostgreSQL.
+
 ## See it work in a minute
 
 ```bash
@@ -124,6 +142,11 @@ DATABASE_URL='postgresql://pharmacy@localhost:5432/pharmacy?schema=public' npm r
 development. Never edit an applied migration; add a new one.
 
 ## Tenant isolation
+
+<img src="docs/panels/tenancy.svg" alt="Two database roles, one shared schema, and the row-level security boundary between pharmacies" width="900" />
+
+<sub>The tenancy model: the owner role writes the schema and bypasses the boundary by design, the application role is
+subject to it, and the tenant is set on the connection inside the transaction.</sub>
 
 Two layers are in place. Composite foreign keys make a cross-tenant link impossible in the schema, and Row-Level
 Security policies restrict every tenant table to the transaction-local setting `app.tenant_id`, so a connection

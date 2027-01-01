@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560" role="img" aria-label="How tenancy is isolated">
+  <style>
+    .bg { fill: #0d1117; }
+    .box { fill: #161b22; stroke: #30363d; }
+    .tenant { fill: #12233b; stroke: #1f6feb; }
+    .branch { fill: #10261c; stroke: #2ea043; }
+    .record { fill: #1c2128; stroke: #30363d; }
+    .t { fill: #e6edf3; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 15px; }
+    .h { fill: #e6edf3; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 17px; font-weight: 600; }
+    .s { fill: #7d8590; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 13px; }
+    .m { fill: #e6edf3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    .line { stroke: #30363d; stroke-width: 1.5; fill: none; }
+    .dash { stroke: #f85149; stroke-width: 1.5; fill: none; stroke-dasharray: 6 5; }
+  </style>
+  <rect class="bg" width="900" height="560" rx="10" />
+
+  <text x="28" y="38" class="h">Two roles, one database, and a boundary the database enforces</text>
+  <text x="28" y="60" class="s">Shared schema, one row per record, and every tenant table filtered by the tenant set on the connection.</text>
+
+  <!-- edges first, so the boxes paint over them -->
+  <path class="dash" d="M 278 130 L 588 130" />
+  <path class="line" d="M 278 252 L 318 252" />
+  <path class="line" d="M 548 252 L 588 252" />
+
+  <text x="300" y="120" class="s">writes the schema, bypasses policies</text>
+
+  <rect class="box" x="28" y="84" width="250" height="92" rx="8" />
+  <text x="44" y="110" class="t">Migrations and fixtures</text>
+  <text x="44" y="132" class="m">DATABASE_URL</text>
+  <text x="44" y="152" class="s">owner role, superuser, bypasses every policy</text>
+
+  <rect class="box" x="28" y="196" width="250" height="112" rx="8" />
+  <text x="44" y="222" class="t">The API at runtime</text>
+  <text x="44" y="244" class="m">APP_DATABASE_URL</text>
+  <text x="44" y="264" class="s">restricted role pharmacy_app,</text>
+  <text x="44" y="282" class="s">subject to every policy</text>
+
+  <rect class="box" x="318" y="196" width="230" height="112" rx="8" />
+  <text x="334" y="222" class="t">Tenant context</text>
+  <text x="334" y="246" class="m">set_config(</text>
+  <text x="334" y="264" class="m">'app.tenant_id', …, true)</text>
+  <text x="334" y="286" class="s">set in the transaction, never outside it</text>
+
+  <rect class="tenant" x="588" y="84" width="284" height="404" rx="10" />
+  <text x="604" y="110" class="h">Row-level security</text>
+  <text x="604" y="130" class="s">filtered by the tenant on the connection</text>
+  <text x="604" y="146" class="s">tenant_id = app_current_tenant_id()</text>
+
+  <rect class="branch" x="604" y="164" width="252" height="150" rx="8" />
+  <text x="620" y="188" class="t">Pharmacy A</text>
+  <text x="620" y="210" class="s">branch: Zamalek</text>
+  <text x="620" y="228" class="s">branch: Dokki</text>
+  <rect class="record" x="620" y="240" width="220" height="24" rx="4" />
+  <text x="630" y="257" class="m">stock, sales, staff, audit</text>
+  <text x="620" y="286" class="s">each row carries tenant_id,</text>
+  <text x="620" y="302" class="s">and branch_id where it applies</text>
+
+  <rect class="branch" x="604" y="330" width="252" height="142" rx="8" />
+  <text x="620" y="354" class="t">Pharmacy B</text>
+  <text x="620" y="376" class="s">branch: Main</text>
+  <rect class="record" x="620" y="388" width="220" height="24" rx="4" />
+  <text x="630" y="405" class="m">stock, sales, staff, audit</text>
+  <text x="620" y="434" class="s">the same tables, invisible to A:</text>
+  <text x="620" y="450" class="s">a connection set to A reads no row of B</text>
+
+  <text x="28" y="352" class="t">Proven, not asserted:</text>
+  <text x="28" y="376" class="s">test/integration/rls.spec.ts opens pooled connections as</text>
+  <text x="28" y="394" class="s">both roles and shows that one tenant cannot read</text>
+  <text x="28" y="412" class="s">another's rows, including under concurrency.</text>
+  <text x="28" y="440" class="s">Composite foreign keys make a cross-tenant link</text>
+  <text x="28" y="458" class="s">impossible in the schema as well.</text>
+  <text x="28" y="500" class="s">docs/data-model.md lists every table, its scope and its</text>
+  <text x="28" y="518" class="s">policy. Section 4 of the specification is the baseline.</text>
+</svg>

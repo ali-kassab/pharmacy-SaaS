@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="300" viewBox="0 0 820 300" role="img" aria-label="What is on the shelf, soonest expiry first">
+  <style>
+    .bg { fill: #0d1117; }
+    .bar { fill: #161b22; }
+    .title { fill: #e6edf3; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 19px; font-weight: 600; }
+    .cmd { fill: #7d8590; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+    .mono { fill: #e6edf3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+    .note { fill: #7d8590; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 12px; }
+    .dot { fill: #30363d; }
+  </style>
+  <rect class="bg" width="820" height="300" rx="10" />
+  <rect class="bar" width="820" height="34" rx="10" />
+  <rect class="bar" y="24" width="820" height="10" />
+  <circle class="dot" cx="22" cy="17" r="5" />
+  <circle class="dot" cx="42" cy="17" r="5" />
+  <circle class="dot" cx="62" cy="17" r="5" />
+  <text x="28" y="66" class="title">What is on the shelf, soonest expiry first</text>
+  <text x="28" y="90" class="cmd">GET /branches/:id/stock/batches</text>
+  <text x="28" y="112" class="note">The real response, rendered. Not a screenshot of a running system.</text>
+  <line x1="20" y1="132" x2="800" y2="132" stroke="#21262d" />
+  <text x="28" y="152" class="mono">batch      expires       qty</text>
+  <text x="28" y="178" class="mono">PN-2411   2026-11-30   12.000  EXPIRED</text>
+  <text x="28" y="204" class="mono">AG-2612   2027-01-31    8.000  </text>
+  <text x="28" y="230" class="mono">VT-2703   2027-03-31    6.000  </text>
+  <text x="28" y="284" class="note">Captured from this repository on 31 December 2026. docs/demo.md has the full walkthrough.</text>
+</svg>

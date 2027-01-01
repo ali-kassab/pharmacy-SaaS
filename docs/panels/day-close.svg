@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="430" viewBox="0 0 820 430" role="img" aria-label="The day's close">
+  <style>
+    .bg { fill: #0d1117; }
+    .bar { fill: #161b22; }
+    .title { fill: #e6edf3; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 19px; font-weight: 600; }
+    .cmd { fill: #7d8590; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+    .mono { fill: #e6edf3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+    .note { fill: #7d8590; font-family: -apple-system, Segoe UI, Helvetica, Arial, sans-serif; font-size: 12px; }
+    .dot { fill: #30363d; }
+  </style>
+  <rect class="bg" width="820" height="430" rx="10" />
+  <rect class="bar" width="820" height="34" rx="10" />
+  <rect class="bar" y="24" width="820" height="10" />
+  <circle class="dot" cx="22" cy="17" r="5" />
+  <circle class="dot" cx="42" cy="17" r="5" />
+  <circle class="dot" cx="62" cy="17" r="5" />
+  <text x="28" y="66" class="title">The day's close</text>
+  <text x="28" y="90" class="cmd">GET /reports/branches/:id/day-close</text>
+  <text x="28" y="112" class="note">The real response, rendered. Not a screenshot of a running system.</text>
+  <line x1="20" y1="132" x2="800" y2="132" stroke="#21262d" />
+  <text x="28" y="152" class="mono">day                   2026-12-31</text>
+  <text x="28" y="178" class="mono">sales                 1</text>
+  <text x="28" y="204" class="mono">net                   70.00 EGP</text>
+  <text x="28" y="230" class="mono">cash taken            70.00 EGP</text>
+  <text x="28" y="256" class="mono">card taken            0.00 EGP</text>
+  <text x="28" y="282" class="mono">refunded              35.00 EGP</text>
+  <text x="28" y="308" class="mono">expenses              0.00 EGP</text>
+  <text x="28" y="334" class="mono">cash expected         35.00 EGP</text>
+  <text x="28" y="360" class="mono">untendered            0.00 EGP</text>
+  <text x="28" y="414" class="note">Captured from this repository on 31 December 2026. docs/demo.md has the full walkthrough.</text>
+</svg>

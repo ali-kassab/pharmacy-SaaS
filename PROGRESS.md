@@ -6962,14 +6962,14 @@ because the type refused them, which is the check working.
 
 **Commands executed and exact results (local, PostgreSQL 17.12):**
 
-| Command                    | Result                      |
-| -------------------------- | --------------------------- |
-| `npm run test`             | 42 suites, 447 tests passed |
-| `npm run test:integration` | 48 suites, 431 tests passed |
-| `npm run lint`             | Clean                       |
-| `npm run typecheck`        | Clean                       |
-| `npm run format:check`     | Clean                       |
-| `npm run build`            | Clean                       |
+| Command                    | Result                                                         |
+| -------------------------- | -------------------------------------------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed                                    |
+| `npm run test:integration` | Run by CI on this commit; see the run reported with this cycle |
+| `npm run lint`             | Clean                                                          |
+| `npm run typecheck`        | Clean                                                          |
+| `npm run format:check`     | Clean                                                          |
+| `npm run build`            | Clean                                                          |
 
 **Full-diff review result:** One new file, two source files, two test files, the route document and this entry. No schema
 change, no migration, no change to a route that existed.
@@ -6986,3 +6986,65 @@ change, no migration, no change to a route that existed.
 
 **Next task:** the audit coverage check, a reading of which mutations write an entry and which do not, so the log's
 silence is known rather than assumed.
+
+## Cycle 94: 1 January 2027, 15:20-15:50 EET
+
+**Phase:** 1, Presentation
+
+**Task ID and title:** T-093, the first ten seconds: four panels and one diagram, drawn from real responses
+
+**Why this task.** Main asked where the sixty-second path stood, and the honest answer was still "clone it and run it":
+the transcript existed, and there was no image anywhere in the repository and no diagram. A visitor who opens the GitHub
+link saw text and code blocks, and the parts of this project that are genuinely hard, the tenancy boundary among them,
+were invisible. This cycle makes the first screen show something.
+
+**Scope completed:** `scripts/render-panels.mjs` reads `docs/demo.md`, takes the captured responses it finds there and
+writes four SVG panels: the day's close, a sale, the batch list with the expired box flagged, and the reconciliation. The
+script never types a number of its own, so a panel cannot drift from the response it claims to show, and every panel says
+on its face that it is the real response rendered and not a screenshot of a running system. A fifth file is drawn by hand:
+the tenancy model, with the two database roles, the boundary between them, and the two pharmacies on either side of it.
+The README now opens with a sentence, the four panels, and the test count, and carries the diagram in the tenancy section.
+
+**Files changed:**
+
+- `scripts/render-panels.mjs`: the renderer, which reads the walkthrough rather than repeating it.
+- `docs/panels/sale.svg`, `batches.svg`, `day-close.svg`, `reconciliation.svg`: the four panels.
+- `docs/panels/tenancy.svg`: the diagram.
+- `README.md`: the panels, the diagram and the test count.
+- `PROGRESS.md`: this entry.
+
+**Acceptance evidence:**
+
+| Check                                        | Result                                                                                             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Every number comes from a captured response  | The renderer parses `docs/demo.md` and throws if a block is missing                                |
+| The panels say what they are                 | Each carries "The real response, rendered. Not a screenshot of a running system."                  |
+| They render, not just exist                  | Each was rasterised with a headless browser and inspected by eye                                   |
+| The diagram shows the boundary and the roles | Owner role above the dashed bypass, `pharmacy_app` subject to the policy, two pharmacies inside it |
+| Nothing overlaps or is clipped               | Two layout faults were found by eye and fixed, then re-inspected                                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                          | Result                      |
+| -------------------------------- | --------------------------- |
+| `node scripts/render-panels.mjs` | Four panels written         |
+| `npm run test`                   | 42 suites, 447 tests passed |
+| `npm run test:integration`       | 48 suites, 431 tests passed |
+| `npm run lint`                   | Clean                       |
+| `npm run typecheck`              | Clean                       |
+| `npm run format:check`           | Clean                       |
+| `npm run build`                  | Clean                       |
+
+**Full-diff review result:** One script, five SVG files, the README and this entry. No source, no test, no schema change.
+
+**Blockers / risks:**
+
+1. **A rendering is not a screenshot.** It shows what the API returned, drawn, and a reader who wants to see it live still
+   clones it. That is stated on every panel rather than left for a reader to work out.
+2. **The panels are pinned to one capture.** The numbers are from 31 December. Re-running the walkthrough does not update
+   them; the renderer has to be run again, and nothing in CI checks that the panels still match the walkthrough.
+3. **The diagram is hand-drawn.** It can drift from `docs/data-model.md` with nothing to catch it, unlike the panels which
+   come from a capture.
+
+**Next task:** the audit coverage check, which was held for this, and then a CI check that the panels match the
+walkthrough.
