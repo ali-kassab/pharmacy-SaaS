@@ -336,6 +336,53 @@ describe('staff module (integration)', () => {
     expect(bad.body.message).toContain('userId must be a UUID');
   });
 
+  it('reads what a member did, newest first, from the audit log', async () => {
+    // the worker acts for themselves, so the entries carry them as the actor
+    const first = await post('/roles', tenantA, userWorker).send({
+      name: `Worker role A ${suffix}`,
+    });
+    expect(first.status).toBe(201);
+    const second = await post('/roles', tenantA, userWorker).send({
+      name: `Worker role B ${suffix}`,
+    });
+    expect(second.status).toBe(201);
+
+    const activity = await read(`/members/${userWorker}/activity`);
+
+    expect(activity.status).toBe(200);
+    expect(activity.body.data).toMatchObject({ userId: userWorker, fullName: 'Staff worker' });
+    expect(activity.body.data.count).toBeGreaterThanOrEqual(2);
+    expect(activity.body.data.truncated).toBe(false);
+    expect(
+      activity.body.data.entries.map((entry: { action: string }) => entry.action).slice(0, 2),
+    ).toEqual(['role.create', 'role.create']);
+    expect(activity.body.data.entries[0].entityType).toBe('role');
+
+    // the page holds what it was asked for and says it cut the rest
+    const one = await read(`/members/${userWorker}/activity?limit=1`);
+    expect(one.body.data.count).toBe(1);
+    expect(one.body.data.truncated).toBe(true);
+
+    // a window in the past holds none of it
+    const past = await read(`/members/${userWorker}/activity?from=2020-01-01&to=2020-12-31`);
+    expect(past.body.data.count).toBe(0);
+    expect(past.body.data.entries).toEqual([]);
+  });
+
+  it('refuses to read the activity of someone who is not a member', async () => {
+    const outsider = await read(`/members/${userOutsider}/activity`);
+    expect(outsider.status).toBe(404);
+    expect(outsider.body.message).toMatch(/is not a member of this pharmacy/);
+
+    const bad = await read(`/members/panadol/activity`);
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toContain('userId must be a UUID');
+
+    const badLimit = await read(`/members/${userWorker}/activity?limit=0`);
+    expect(badLimit.status).toBe(400);
+    expect(badLimit.body.message).toContain('limit must be a whole number between 1 and 200');
+  });
+
   it('refuses a branch that is not this pharmacy', async () => {
     const foreignBranch = await read(`/branches/${branchB1}/staff`);
     expect(foreignBranch.status).toBe(404);

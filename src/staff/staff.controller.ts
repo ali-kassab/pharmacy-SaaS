@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { MemberView, StaffService, StaffView } from './staff.service';
+import { MemberActivityView, MemberView, StaffService, StaffView } from './staff.service';
 
 /** Who works at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/staff')
@@ -93,5 +93,18 @@ export class MembersController {
       throw new BadRequestException(['userId must be a UUID']);
     }
     return { data: await this.staff.member(this.context(request).tenantId, userId) };
+  }
+
+  /** What this member did, newest first: the activity history the audit log already holds. */
+  @Get(':userId/activity')
+  async activity(
+    @Req() request: RequestWithTenantContext,
+    @Param('userId') userId: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<{ data: MemberActivityView }> {
+    if (!isUuid(userId)) {
+      throw new BadRequestException(['userId must be a UUID']);
+    }
+    return { data: await this.staff.activity(this.context(request).tenantId, userId, query) };
   }
 }

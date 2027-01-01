@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { TenantContext } from '../tenant/tenant-context';
+import { parseDateWindow, parseLimit } from '../common/date-window';
 import { TenantPrismaService } from '../tenant/tenant-prisma.service';
 import { parseAssignStaff, parseStaffListQuery } from './staff.dto';
 
@@ -33,6 +34,28 @@ export interface MemberView {
   roles: string[];
   /** Every branch the person has been put on, the ones they work at now first, then the ended ones. */
   branches: MemberBranchView[];
+}
+
+export interface MemberActivityEntryView {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  branchId: string | null;
+  metadata: Prisma.JsonValue | null;
+  createdAt: Date;
+}
+
+export interface MemberActivityView {
+  userId: string;
+  fullName: string;
+  from: Date | null;
+  until: Date | null;
+  /** How many entries are returned. */
+  count: number;
+  /** Whether the person did more in the window than the page holds. */
+  truncated: boolean;
+  entries: MemberActivityEntryView[];
 }
 
 const MEMBER_SELECT = {
@@ -266,6 +289,70 @@ export class StaffService {
         membershipStatus: membership.status,
         roles: membership.roles.map((entry) => entry.role.name).sort((a, b) => a.localeCompare(b)),
         branches,
+      };
+    });
+  }
+
+  /**
+   * What one member did in this pharmacy, newest first, read from the append-only audit log.
+   *
+   * This is the activity history section 8 asks for: every recorded action carries the actor, so a pharmacy can see who
+   * changed what and when. The log cannot be edited or deleted, so this reading can only ever return history.
+   */
+  async activity(tenantId: string, userId: string, query: unknown): Promise<MemberActivityView> {
+    const window = parseDateWindow(query as Record<string, unknown>);
+    const problems: string[] = [];
+    const limit = parseLimit((query as Record<string, unknown>).limit, 50, 200, problems);
+    if (problems.length > 0) {
+      throw new BadRequestException(problems);
+    }
+
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const membership = await tx.membership.findUnique({
+        where: { tenantId_userId: { tenantId, userId } },
+        select: { user: { select: { fullName: true } } },
+      });
+      if (!membership) {
+        throw new NotFoundException(`User ${userId} is not a member of this pharmacy`);
+      }
+
+      const where: Prisma.AuditLogWhereInput = { tenantId, actorUserId: userId };
+      if (window.from !== undefined || window.until !== undefined) {
+        where.createdAt = {};
+        if (window.from !== undefined) {
+          (where.createdAt as Prisma.DateTimeFilter).gte = window.from;
+        }
+        if (window.until !== undefined) {
+          (where.createdAt as Prisma.DateTimeFilter).lt = window.until;
+        }
+      }
+
+      const entries = await tx.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limit + 1,
+        select: {
+          id: true,
+          action: true,
+          entityType: true,
+          entityId: true,
+          branchId: true,
+          metadata: true,
+          createdAt: true,
+        },
+      });
+
+      const truncated = entries.length > limit;
+      const page = truncated ? entries.slice(0, limit) : entries;
+
+      return {
+        userId,
+        fullName: membership.user.fullName,
+        from: window.from ?? null,
+        until: window.until ?? null,
+        count: page.length,
+        truncated,
+        entries: page,
       };
     });
   }

@@ -6797,3 +6797,66 @@ when the suite runs and the window or the day is fixed in the past, and those ar
 
 **Next task:** the employees and permissions module continues: a member's activity history, read from the audit log, so a
 pharmacy can see what a person did.
+
+## Cycle 91: 1 January 2027, 08:15-08:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-090, what a member did: their activity, read from the audit log
+
+**Why this task.** Section 8 asks the employees module for activity history, and the audit log has been collecting it since
+the first audit cycle: every write records the actor, the action, the record and the branch. Nothing read it back for a
+person. A pharmacy could see what happened to an invoice and not what a member of staff did all day.
+
+**Scope completed:** `GET /members/:userId/activity` returns what one member did, newest first, with an optional window
+and a page size. Each entry carries the action, the record it touched, the branch, the metadata and the moment. The
+response says how many entries it holds and whether the person did more in the window than the page shows. A user who is
+not a member of this pharmacy is `404`, a user id that is not a UUID is `400`, and a page size outside 1 to 200 is `400`.
+The reading is of an append-only table, so it can only ever return history: there is no path here that changes one.
+
+**Files changed:**
+
+- `src/staff/staff.service.ts`: the reading, the window and the page.
+- `src/staff/staff.controller.ts`: the route.
+- `test/integration/staff-module.spec.ts`: the entries and their order, the cut page, the empty window and the refusals.
+- `docs/api-routes.md`, `PROGRESS.md`: the route and this entry.
+
+**Acceptance evidence:**
+
+| Check                            | Result                                                       |
+| -------------------------------- | ------------------------------------------------------------ |
+| The entries are the member's own | Two `role.create` entries after the member created two roles |
+| Newest first                     | The first entry is the second role created                   |
+| The record is named              | `entityType` is `role`                                       |
+| The page is cut and says so      | `limit=1` returns one entry, `truncated true`                |
+| A window in the past is empty    | `2020` returns no entries and no error                       |
+| A stranger is refused            | `404`, `is not a member of this pharmacy`                    |
+| A bad page size is refused       | `400`, `limit must be a whole number between 1 and 200`      |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 428 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method, one route, one test file, the route document and this entry. No schema
+change, no migration, no change to an existing route.
+
+**Blockers / risks:**
+
+1. **Only the actions that record an actor are visible.** Every service that writes an audit entry passes the actor, so
+   this is complete for the writes that are audited. A write that is not audited is invisible here, and the audit
+   coverage has never been listed in one place.
+2. **There is no reading by branch.** A branch manager asking what happened at their branch has to read record by
+   record, because the only two ways in are one record's history and one person's. A branch reading is the obvious next
+   one.
+3. **Metadata is whatever the writer put there.** The shape differs per action, which is right for an audit log and
+   inconvenient for a screen. A front end would need the shapes documented per action.
+
+**Next task:** a branch's activity, the same reading filtered by branch, which is the other half of the question a
+manager asks.

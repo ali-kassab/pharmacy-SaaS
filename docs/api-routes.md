@@ -37,6 +37,7 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 | GET    | `/roles`                         | none              | The pharmacy's roles, with how many members hold each, `200`          |
 | POST   | `/roles`                         | name, description | The role, `201`; a name already used is refused, `409`                |
 | GET    | `/members/:userId`               | UUID              | One member: their roles and every branch they have been put on, `200` |
+| GET    | `/members/:userId/activity`      | window, limit     | What that member did, newest first, from the audit log, `200`         |
 | POST   | `/members/:userId/roles`         | roleId            | The member's roles after the grant, `201`; a repeat changes nothing   |
 | DELETE | `/members/:userId/roles/:roleId` | UUID              | The member's roles after the revocation, `200`                        |
 
