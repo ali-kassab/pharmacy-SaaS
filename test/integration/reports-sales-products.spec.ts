@@ -4,6 +4,8 @@ import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
+import { DISPLAY_TIME_ZONE } from '../../src/common/date-window';
+import { localDateText } from '../../src/common/zoned-time';
 import { requireDatabaseUrl } from './support/app-role';
 
 /**
@@ -12,6 +14,11 @@ import { requireDatabaseUrl } from './support/app-role';
  * The checks that matter are that the lines of two sales add into one row, that a voided sale stays out of the
  * money, and that the reading is the pharmacy's alone.
  */
+// The window ends today, not on a date written here: a sale is made when the suite runs, so a fixed end date stops
+// covering it the day after it is written. Cycle 89 found this one failing at midnight on 1 January.
+const TODAY = localDateText(new Date(), DISPLAY_TIME_ZONE);
+const WINDOW = `from=2020-01-01&to=${TODAY}`;
+
 describe('sales register report (integration)', () => {
   let app: INestApplication;
   let owner: PrismaClient;
@@ -129,7 +136,7 @@ describe('sales register report (integration)', () => {
   });
 
   it('adds the sales into one row per product, largest money first', async () => {
-    const response = await call('/reports/sales-products?from=2020-01-01&to=2026-12-31');
+    const response = await call(`/reports/sales-products?${WINDOW}`);
 
     expect(response.status).toBe(200);
     const rows = response.body.data as {
@@ -178,7 +185,7 @@ describe('sales register report (integration)', () => {
       },
     });
 
-    const response = await call('/reports/sales-products?from=2020-01-01&to=2026-12-31');
+    const response = await call(`/reports/sales-products?${WINDOW}`);
 
     expect(response.status).toBe(200);
     expect(response.body.data[0]).toMatchObject({ quantity: '5.000', amount: '136.75' });
@@ -202,7 +209,7 @@ describe('sales register report (integration)', () => {
   });
 
   it('shows another pharmacy nothing', async () => {
-    const response = await call('B:/reports/sales-products?from=2020-01-01&to=2026-12-31');
+    const response = await call(`B:/reports/sales-products?${WINDOW}`);
 
     expect(response.status).toBe(200);
     expect(response.body.data).toEqual([]);

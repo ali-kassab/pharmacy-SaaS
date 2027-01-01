@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext, isUuid } from '../tenant/tenant-context';
 import { RequestWithTenantContext, TenantContextGuard } from '../tenant/tenant-context.guard';
-import { StaffService, StaffView } from './staff.service';
+import { MemberView, StaffService, StaffView } from './staff.service';
 
 /** Who works at one branch of the pharmacy the request is scoped to. */
 @Controller('branches/:branchId/staff')
@@ -67,5 +67,31 @@ export class StaffController {
       throw new BadRequestException(['branchId and userId must be UUIDs']);
     }
     return { data: await this.staff.end(this.context(request), branchId, userId) };
+  }
+}
+
+/** One member of the pharmacy, whichever branch they work at. */
+@Controller('members')
+@UseGuards(TenantContextGuard)
+export class MembersController {
+  constructor(private readonly staff: StaffService) {}
+
+  private context(request: RequestWithTenantContext): TenantContext {
+    const context = request.tenantContext;
+    if (!context) {
+      throw new Error('Tenant context missing after the guard');
+    }
+    return context;
+  }
+
+  @Get(':userId')
+  async get(
+    @Req() request: RequestWithTenantContext,
+    @Param('userId') userId: string,
+  ): Promise<{ data: MemberView }> {
+    if (!isUuid(userId)) {
+      throw new BadRequestException(['userId must be a UUID']);
+    }
+    return { data: await this.staff.member(this.context(request).tenantId, userId) };
   }
 }

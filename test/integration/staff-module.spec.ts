@@ -285,6 +285,57 @@ describe('staff module (integration)', () => {
     expect(bad.body.message).toContain('userId must be a UUID');
   });
 
+  it('reads one member: the roles they hold and every branch they have been put on', async () => {
+    const current = await read(`/members/${userWorker}`);
+
+    expect(current.status).toBe(200);
+    expect(current.body.data).toMatchObject({
+      userId: userWorker,
+      fullName: 'Staff worker',
+      membershipStatus: 'ACTIVE',
+    });
+    expect(current.body.data.roles).toEqual([`Cashier ${suffix}`]);
+    expect(
+      current.body.data.branches.map((row: { branchCode: string; endedAt: string | null }) => [
+        row.branchCode,
+        row.endedAt === null,
+      ]),
+    ).toEqual([
+      ['MAIN', true],
+      ['SECOND', true],
+    ]);
+
+    // end the second branch, and the member reads with the one they still work at first
+    await request(app.getHttpServer())
+      .delete(`/branches/${branchA2}/staff/${userWorker}`)
+      .set('x-dev-user-id', userRequesting)
+      .set('x-tenant-id', tenantA);
+
+    const afterEnding = await read(`/members/${userWorker}`);
+    expect(
+      afterEnding.body.data.branches.map((row: { branchCode: string; endedAt: string | null }) => [
+        row.branchCode,
+        row.endedAt === null,
+      ]),
+    ).toEqual([
+      ['MAIN', true],
+      ['SECOND', false],
+    ]);
+  });
+
+  it('refuses to read a member who is not in this pharmacy', async () => {
+    const outsider = await read(`/members/${userOutsider}`);
+    expect(outsider.status).toBe(404);
+    expect(outsider.body.message).toMatch(/is not a member of this pharmacy/);
+
+    const foreign = await read(`/members/${userForeign}`, tenantA);
+    expect(foreign.status).toBe(404);
+
+    const bad = await read(`/members/panadol`);
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toContain('userId must be a UUID');
+  });
+
   it('refuses a branch that is not this pharmacy', async () => {
     const foreignBranch = await read(`/branches/${branchB1}/staff`);
     expect(foreignBranch.status).toBe(404);

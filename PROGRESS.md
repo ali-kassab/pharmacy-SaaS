@@ -6663,3 +6663,72 @@ this entry. No schema change, no migration, no change to an existing route.
 
 **Next task:** reading one member's roles and permissions in a single call, or the permission catalogue that would make a
 role mean something. The first is smaller and useful for a staff screen; the second needs the owner's answer.
+
+## Cycle 89: 1 January 2027, 02:15-02:45 EET
+
+**Phase:** 1, Backend
+
+**Task ID and title:** T-088, one member in a single call: their roles and every branch they have been put on
+
+**Why this task.** The staff list answers who works at a branch, and a grant answers what one member holds, but there was
+no route that answers the question a staff screen opens with: this person, in this pharmacy, what are they. This cycle
+adds it, and it is the last small piece the staff module needed to be readable from outside.
+
+**Scope completed:** `GET /members/:userId` returns the member's name, email, membership status, the roles they hold by
+name, and every branch they have been put on, each with the branch name, its code and the moment the assignment ended,
+null while they still work there. The branches the person works at now come first, then the ended ones, each group by
+branch name. A user who is not a member of this pharmacy is `404`, the same answer as one who does not exist, and a user
+id that is not a UUID is `400`.
+
+**A red, found in this cycle's own gates and fixed before pushing.** The full integration run failed in
+`reports-sales-products.spec.ts`: two checks found no rows. The cause was a fixed window in the test, `to=2026-12-31`,
+against sales the suite makes when it runs, which from midnight tonight are on 1 January 2027. It is the same fault as
+the expense drawer test fixed in cycle 80, and it is a test fault, not a code fault: the report is right to exclude a
+window that does not contain the sale. The window now ends today, computed with the application's own `localDateText`
+and the display time zone, so it follows the clock. All three occurrences in that file were changed together.
+
+**Files changed:**
+
+- `src/staff/staff.service.ts`: the member reading and its ordering.
+- `src/staff/staff.controller.ts`, `src/staff/staff.module.ts`: the route and its wiring.
+- `test/integration/staff-module.spec.ts`: the member reading, the ended branch ordered after the current one, and the
+  refusals.
+- `test/integration/reports-sales-products.spec.ts`: the window that follows the clock.
+- `docs/api-routes.md`, `PROGRESS.md`: the route and this entry.
+
+**Acceptance evidence:**
+
+| Check                                      | Result                                                         |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| A member is read in one call               | `200` with name, email, `ACTIVE`, the roles held, two branches |
+| A current branch comes before an ended one | After ending `SECOND`: `MAIN` current, `SECOND` with a date    |
+| A stranger is refused                      | `404`, `is not a member of this pharmacy`                      |
+| A member of another pharmacy               | `404`, the same answer                                         |
+| A body that is not a user id               | `400`, `userId must be a UUID`                                 |
+| The sales register suite is green          | 6 tests pass with the window that ends today                   |
+
+**Commands executed and exact results (local, PostgreSQL 17.12):**
+
+| Command                    | Result                      |
+| -------------------------- | --------------------------- |
+| `npm run test`             | 42 suites, 447 tests passed |
+| `npm run test:integration` | 48 suites, 426 tests passed |
+| `npm run lint`             | Clean                       |
+| `npm run typecheck`        | Clean                       |
+| `npm run format:check`     | Clean                       |
+| `npm run build`            | Clean                       |
+
+**Full-diff review result:** One service method, one route, two test files, the route document and this entry. No schema
+change, no migration, no change to an existing route.
+
+**Blockers / risks:**
+
+1. **Other suites still carry fixed dates.** Nineteen windows ending in December 2026 remain across five other specs.
+   They passed tonight, which means their own data is dated explicitly, but the same fault is one edit away from
+   surfacing. Worth a sweep in a quiet cycle rather than a rush now.
+2. **A member's permissions are still not readable, because there are none.** The permission catalogue is empty, so the
+   member reading shows roles and branches and nothing that grants access.
+3. **Nothing enforces a permission.** Unchanged, and deliberate until the owner sets the model.
+
+**Next task:** the sweep of fixed dates across the remaining integration suites, so the same midnight fault cannot come
+back in a suite nobody is watching.

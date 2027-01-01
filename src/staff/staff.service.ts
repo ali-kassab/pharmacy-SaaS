@@ -17,6 +17,24 @@ export interface StaffView {
   endedAt: Date | null;
 }
 
+export interface MemberBranchView {
+  branchId: string;
+  branchName: string;
+  branchCode: string;
+  /** When the assignment ended. Null while the person works at that branch. */
+  endedAt: Date | null;
+}
+
+export interface MemberView {
+  userId: string;
+  fullName: string;
+  email: string;
+  membershipStatus: string;
+  roles: string[];
+  /** Every branch the person has been put on, the ones they work at now first, then the ended ones. */
+  branches: MemberBranchView[];
+}
+
 const MEMBER_SELECT = {
   id: true,
   status: true,
@@ -201,6 +219,55 @@ export class StaffService {
       roles: membership.roles.map((entry) => entry.role.name).sort((a, b) => a.localeCompare(b)),
       endedAt,
     };
+  }
+
+  /**
+   * One member of the pharmacy: who they are, the roles they hold and every branch they have been put on. This is the
+   * reading a staff screen opens, and the one a person asking what they are in this pharmacy gets back.
+   */
+  async member(tenantId: string, userId: string): Promise<MemberView> {
+    return this.tenantPrisma.run(tenantId, async (tx) => {
+      const membership = await tx.membership.findUnique({
+        where: { tenantId_userId: { tenantId, userId } },
+        select: {
+          ...MEMBER_SELECT,
+          branches: {
+            select: {
+              branchId: true,
+              endedAt: true,
+              branch: { select: { name: true, code: true } },
+            },
+          },
+        },
+      });
+      if (!membership) {
+        throw new NotFoundException(`User ${userId} is not a member of this pharmacy`);
+      }
+
+      const branches = membership.branches
+        .map((row) => ({
+          branchId: row.branchId,
+          branchName: row.branch.name,
+          branchCode: row.branch.code,
+          endedAt: row.endedAt,
+        }))
+        .sort((left, right) => {
+          // The branches the person works at now come first, then the ones that ended, each by branch name.
+          if ((left.endedAt === null) !== (right.endedAt === null)) {
+            return left.endedAt === null ? -1 : 1;
+          }
+          return left.branchName.localeCompare(right.branchName);
+        });
+
+      return {
+        userId: membership.user.id,
+        fullName: membership.user.fullName,
+        email: membership.user.email,
+        membershipStatus: membership.status,
+        roles: membership.roles.map((entry) => entry.role.name).sort((a, b) => a.localeCompare(b)),
+        branches,
+      };
+    });
   }
 
   private async assertBranch(

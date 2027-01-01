@@ -32,12 +32,13 @@ and every query inside runs with `app.tenant_id` set for row-level security. Res
 
 ## Roles, and who holds them
 
-| Method | Path                             | Takes             | Returns                                                             |
-| ------ | -------------------------------- | ----------------- | ------------------------------------------------------------------- |
-| GET    | `/roles`                         | none              | The pharmacy's roles, with how many members hold each, `200`        |
-| POST   | `/roles`                         | name, description | The role, `201`; a name already used is refused, `409`              |
-| POST   | `/members/:userId/roles`         | roleId            | The member's roles after the grant, `201`; a repeat changes nothing |
-| DELETE | `/members/:userId/roles/:roleId` | UUID              | The member's roles after the revocation, `200`                      |
+| Method | Path                             | Takes             | Returns                                                               |
+| ------ | -------------------------------- | ----------------- | --------------------------------------------------------------------- |
+| GET    | `/roles`                         | none              | The pharmacy's roles, with how many members hold each, `200`          |
+| POST   | `/roles`                         | name, description | The role, `201`; a name already used is refused, `409`                |
+| GET    | `/members/:userId`               | UUID              | One member: their roles and every branch they have been put on, `200` |
+| POST   | `/members/:userId/roles`         | roleId            | The member's roles after the grant, `201`; a repeat changes nothing   |
+| DELETE | `/members/:userId/roles/:roleId` | UUID              | The member's roles after the revocation, `200`                        |
 
 A role is the pharmacy's own name for a job. It carries no permission yet: the permission catalogue exists in the data
 model and is empty, so a role records what a person is in this pharmacy and grants nothing.
